@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>InventIt — Invention Viability Workbench</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Rail -->
+    <aside class="rail" aria-label="Inventions and navigation">
+      <div class="rail-brand">
+        <span class="brand-badge">I</span>
+        <div class="brand-text">
+          <strong>InventIt</strong>
+          <span>Muse Ember Workbench</span>
+        </div>
+      </div>
+
+      <button type="button" class="rail-nav-btn" id="nav-all-inventions">
+        <span class="rail-nav-label">All inventions</span>
+        <span class="rail-count-pill" id="rail-invention-count">0</span>
+      </button>
+
+      <div class="rail-section-head">
+        <span>YOUR INVENTIONS</span>
+        <button type="button" class="rail-add-btn" id="rail-new-btn" title="Start a new invention">+</button>
+      </div>
+
+      <div class="rail-invention-list" id="rail-invention-list" role="list">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div class="rail-spacer"></div>
+
+      <!-- Spend & Usage Meter -->
+      <div class="rail-spend-box" id="rail-spend-box">
+        <div class="spend-row">
+          <span class="spend-title">Ember Spend</span>
+          <span class="spend-amount" id="rail-spend-amount">$0.0000</span>
+        </div>
+        <div class="spend-bar-track">
+          <div class="spend-bar-fill" id="rail-spend-fill" style="width: 0%"></div>
+        </div>
+        <div class="spend-meta" id="rail-spend-meta">0 calls · $8.00 warn / $10 cap</div>
+      </div>
+
+      <button type="button" class="rail-nav-btn rail-settings-btn" id="nav-settings">
+        <span class="rail-nav-label">Settings &amp; Usage Ledger</span>
+        <span class="status-dot" id="rail-health-dot"></span>
+      </button>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Non-blocking $8 Contest Spend Warning Banner -->
+      <div class="spend-warning-banner hidden" id="global-spend-warning" role="status">
+        <div>
+          <strong>Contest Spend Warning ($8.00+ reached):</strong>
+          <span id="global-spend-warning-text">Recorded Muse Ember usage has passed $8.00 of the $10.00 hackathon credit limit. Calls remain available—watch remaining margin closely.</span>
+        </div>
+        <button type="button" class="banner-link-btn" id="warning-open-ledger">View Ledger →</button>
+      </div>
+
+      <!-- Global Error Toast / Banner -->
+      <div class="error-banner hidden" id="global-error-banner" role="alert">
+        <span id="global-error-text"></span>
+        <button type="button" class="banner-dismiss-btn" id="dismiss-error-btn" aria-label="Dismiss error">✕</button>
+      </div>
+
+      <!-- SCREEN 1: ALL INVENTIONS LIST -->
+      <section class="screen" id="screen-list">
+        <!-- Deliberate Empty State (shown when 0 inventions exist) -->
+        <div class="empty-hero hidden" id="list-empty-state">
+          <div class="empty-hero-eyebrow">INVENTIT WORKBENCH · START HERE</div>
+          <h1>Test whether your invention is worth building.</h1>
+          <p class="empty-hero-lead">
+            Start with a name and one sentence. Sketch it at your own pace, record a quick spoken walkthrough for
+            <code>muse-ember-1.0</code>, lock in what makes it different, and get a candid, sourced viability verdict.
+          </p>
+          <form class="intake-card" id="empty-create-form">
+            <div class="field-group">
+              <label for="empty-name-input">Invention name</label>
+              <input id="empty-name-input" name="name" type="text" maxlength="140" required placeholder="e.g., Gravity-seal solvent funnel" autocomplete="off">
+            </div>
+            <div class="field-group">
+              <label for="empty-sentence-input">One sentence: what is it and what problem does it solve?</label>
+              <textarea id="empty-sentence-input" name="starter_sentence" rows="2" maxlength="1000" required placeholder="e.g., A drum funnel whose float plug drops shut automatically when the drum hits 90% full so volatile solvent cannot overflow without electronics."></textarea>
+            </div>
+            <div class="intake-actions">
+              <button type="submit" class="btn btn-primary btn-lg" id="empty-create-submit">Create Invention &amp; Open Workbench →</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Populated List State -->
+        <div class="list-populated hidden" id="list-populated-state">
+          <header class="screen-header">
+            <div>
+              <div class="eyebrow">INVENTION SHORTLIST</div>
+              <h1>Your Inventions</h1>
+              <p class="subtitle">High-confidence scores sort to the top. Preliminary ideas stay marked until external checks run.</p>
+            </div>
+            <div class="header-actions">
+              <button type="button" class="btn btn-secondary" id="check-all-btn" title="Walks ready checks one invention at a time">Run Ready Check Across List</button>
+              <button type="button" class="btn btn-primary" id="toggle-inline-create-btn">+ New Invention</button>
+            </div>
+          </header>
+
+          <!-- Collapsible New Invention Drawer -->
+          <form class="inline-create-drawer hidden" id="inline-create-form">
+            <div class="drawer-head">
+              <strong>Start a New Invention</strong>
+              <button type="button" class="btn-ghost" id="cancel-inline-create-btn">Cancel</button>
+            </div>
+            <div class="drawer-grid">
+              <div class="field-group">
+                <label for="inline-name-input">Name</label>
+                <input id="inline-name-input" type="text" maxlength="140" required placeholder="Short working title" autocomplete="off">
+              </div>
+              <div class="field-group">
+                <label for="inline-sentence-input">One-sentence concept</label>
+                <input id="inline-sentence-input" type="text" maxlength="1000" required placeholder="What it is and the job it does" autocomplete="off">
+              </div>
+              <button type="submit" class="btn btn-primary">Create →</button>
+            </div>
+          </form>
+
+          <div class="invention-cards-grid" id="invention-cards-grid">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: OPEN INVENTION WORKSPACE (2 VIEWS: DEFINE & SHOW / VIABILITY VERDICT) -->
+      <section class="screen hidden" id="screen-invention">
+        <header class="invention-topbar">
+          <div class="invention-identity">
+            <div class="invention-meta-row">
+              <span class="version-pill" id="inv-spec-version">Spec v1</span>
+              <span class="memory-pill" id="inv-memory-summary">0 active guardrails</span>
+            </div>
+            <h1 id="inv-title">Invention Name</h1>
+          </div>
+
+          <div class="topbar-right">
+            <!-- Segmented Two-View Switcher -->
+            <div class="view-switcher" role="tablist" aria-label="Invention workspace views">
+              <button type="button" role="tab" class="view-tab active" id="tab-define" data-subview="define" aria-selected="true">
+                <span>1. Define &amp; Show</span>
+                <span class="proposal-pill hidden" id="tab-define-proposals">0</span>
+              </button>
+              <button type="button" role="tab" class="view-tab" id="tab-verdict" data-subview="verdict" aria-selected="false">
+                <span>2. Viability Verdict</span>
+              </button>
+            </div>
+
+            <!-- Live Score Chip -->
+            <div class="header-score-chip" id="inv-header-score">
+              <!-- Populated dynamically -->
+            </div>
+          </div>
+        </header>
+
+        <!-- Missing MODEL_API_KEY Notice (Non-fake degradation) -->
+        <div class="connection-callout hidden" id="missing-ember-key-callout">
+          <div>
+            <strong><code>MODEL_API_KEY</code> is not configured.</strong>
+            Live <code>muse-ember-1.0</code> chat, video watching, and viability checks are paused rather than fabricating mock answers. You can still build and edit your Live Spec below, or check status in <button type="button" class="inline-link-btn" data-goto="settings">Settings</button>.
+          </div>
+        </div>
+
+        <!-- SUBVIEW 1: DEFINE & SHOW -->
+        <div class="subview" id="subview-define">
+          <!-- Draw-First Walkthrough Studio -->
+          <section class="studio-card" id="walkthrough-studio">
+            <div class="studio-header">
+              <div>
+                <div class="eyebrow">SHOW THE IDEA · DRAW FIRST, THEN EXPLAIN</div>
+                <h2>Sketch Sheet &amp; Spoken Walkthrough</h2>
+                <p>Draw at your own pace with the mic off across optional views, then record a tight spoken explanation for Muse Ember.</p>
+              </div>
+              <div class="studio-header-right">
+                <span class="tech-pill" id="studio-ffmpeg-pill">ffmpeg checking…</span>
+                <button type="button" class="btn btn-secondary btn-sm" id="toggle-studio-body-btn">Collapse Studio</button>
+              </div>
+            </div>
+
+            <div class="studio-body" id="studio-body">
+              <div class="sheet-views-bar" aria-label="Patent sheet views">
+                <span class="sheet-slot active">1. Perspective</span>
+                <span class="sheet-slot">2. Front</span>
+                <span class="sheet-slot">3. Side</span>
+                <span class="sheet-slot">4. Top</span>
+                <span class="sheet-slot">5. How it moves</span>
+              </div>
+              <div class="studio-stage-placeholder" id="studio-mount">
+                <div class="placeholder-inner">
+                  <strong>Draw-First Canvas &amp; Walkthrough Recorder</strong>
+                  <p>Sketch board (pen, line, arrow, eraser), spoken pointer walkthrough capture, MP4 upload, and <code>ffmpeg</code> silence/stillness cutter attach here in Phase 3.</p>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Side-by-Side: Persistent Chat + 4-Block Live Spec -->
+          <div class="define-columns">
+            <!-- Left: Invention Chat -->
+            <section class="panel chat-panel" aria-label="Invention conversation">
+              <div class="panel-head">
+                <div>
+                  <h3>Invention Chat</h3>
+                  <span class="panel-sub">Scoped to this invention · Mid-reasoning <code>recall_invention</code> pauses appear inline</span>
+                </div>
+              </div>
+
+              <div class="chat-thread" id="chat-thread">
+                <!-- Populated dynamically -->
+              </div>
+
+              <form class="chat-composer" id="chat-composer-form">
+                <textarea id="chat-input" rows="3" placeholder="Clarify how the mechanism works, state what it is NOT, or challenge an assumption…"></textarea>
+                <div class="composer-bar">
+                  <span class="composer-hint" id="chat-composer-status">Every turn stays anchored to this invention's Confirmed Spec.</span>
+                  <button type="submit" class="btn btn-primary" id="chat-send-btn">Send to Ember →</button>
+                </div>
+              </form>
+            </section>
+
+            <!-- Right: Live Spec ("What Ember Understands") -->
+            <aside class="panel spec-panel" aria-label="Live Invention Spec">
+              <div class="panel-head spec-panel-head">
+                <div>
+                  <h3>What Ember Understands</h3>
+                  <span class="panel-sub">Live Confirmed Spec · Cached at the front of every turn</span>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" id="goto-verdict-btn">Viability Verdict →</button>
+              </div>
+
+              <div class="spec-blocks-container" id="spec-blocks-container">
+                <!-- 4 Spec blocks rendered dynamically -->
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <!-- SUBVIEW 2: VIABILITY VERDICT -->
+        <div class="subview hidden" id="subview-verdict">
+          <div class="verdict-action-bar">
+            <div>
+              <div class="eyebrow">GUIDED VIABILITY INVESTIGATION</div>
+              <h2>Should You Pursue This Invention?</h2>
+              <p>Runs USPTO Patent Closeness → Real Need vs. Market Bloat → Ease to Market &amp; Troubles → Buyer Reality → Skeptical Challenge Score.</p>
+            </div>
+            <div class="verdict-cta-group">
+              <span class="tech-pill" id="verdict-uspto-pill">USPTO checking…</span>
+              <button type="button" class="btn btn-primary btn-lg" id="run-verdict-btn">Run Viability Investigation</button>
+            </div>
+          </div>
+
+          <div class="verdict-stack" id="verdict-stack">
+            <!-- Populated dynamically: 5 structured Verdict Cards -->
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 3: SETTINGS & USAGE LEDGER -->
+      <section class="screen hidden" id="screen-settings">
+        <header class="screen-header">
+          <div>
+            <div class="eyebrow">SYSTEM &amp; BUDGET</div>
+            <h1>Settings &amp; Ember Usage Ledger</h1>
+            <p class="subtitle">Live connections on this machine and token-accurate <code>muse-ember-1.0</code> spend tracking.</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="refresh-settings-btn">Refresh Status</button>
+        </header>
+
+        <div class="settings-layout">
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Runtime Connections</h3>
+                <span class="panel-sub">Secrets stay in <code>.env</code> on the server and are never exposed in responses</span>
+              </div>
+            </div>
+            <div class="connections-list" id="settings-connections-list">
+              <!-- Populated dynamically -->
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <div>
+                <h3>Muse Ember Usage Ledger</h3>
+                <span class="panel-sub">Uncached $0.10/M · Cached $0.004/M · Output $0.50/M (reasoning tokens included in output)</span>
+              </div>
+              <div class="ledger-totals-pill" id="settings-total-pill">$0.0000</div>
+            </div>
+
+            <div class="ledger-summary-grid" id="settings-ledger-summary">
+              <!-- Token totals populated dynamically -->
+            </div>
+
+            <div class="ledger-table-wrap">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Invention &amp; Step</th>
+                    <th>Model</th>
+                    <th class="num">Input</th>
+                    <th class="num">Cached</th>
+                    <th class="num">Output (Reasoning)</th>
+                    <th class="num">Cost (USD)</th>
+                  </tr>
+                </thead>
+                <tbody id="settings-ledger-tbody">
+                  <!-- Rows populated dynamically -->
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

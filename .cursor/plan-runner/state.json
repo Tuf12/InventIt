@@ -1,0 +1,16 @@
+{
+  "plan_path": "docs/implementation-plan.md",
+  "status": "running",
+  "current_phase": 1,
+  "total_phases": 8,
+  "phase_labels": [
+    "Phase 0 — Lock scope and prove access",
+    "Phase 1 — App shell and invention records",
+    "Phase 2 — Chat, Ember gateway, and budget guard",
+    "Phase 3 — Bible workflow, revisions, and invention knowledge",
+    "Phase 4 — Show the idea: capture, edit, and watch",
+    "Phase 5 — Outside research steps",
+    "Phase 6 — Rating and list comparison",
+    "Phase 7 — Demo hardening and submission"
+  ]
+}

@@ -1,6 +1,6 @@
 # InventIt implementation plan
 
-This plan builds the streamlined working app defined in [structure.md](structure.md), [screens.md](screens.md), and the feature docs: an invention list and a clean **two-view workspace per invention**—**`Define & Show`** (draw-first walkthrough video + persistent chat + compact 4-block Live Spec + mid-reasoning recall) and **`Viability Verdict`** (USPTO patents, Real Need vs. Market Bloat, Ease of Bringing to Market & Likely Troubles, Who Needs It, and the two-pass Challenged Potential Score).
+This plan builds the streamlined working app defined in [structure.md](structure.md), [screens.md](screens.md), and the feature docs: an invention list and a clean **two-view workspace per invention**—**`Define & Show`** (draw-first walkthrough video + persistent chat + compact 4-block Live Spec + mid-reasoning recall) and **`Viability Verdict`** (Google Patents via SerpApi, Real Need vs. Market Bloat, Ease of Bringing to Market & Likely Troubles, Who Needs It, and the two-pass Challenged Potential Score).
 
 The app starts empty with no seeded sample invention and no mock mode. Submission for the Meta Muse Ember Hackathon is due **December 2, 2026 at 9:00 PM ET / 8:00 PM CT** ([contest.md](contest.md)).
 
@@ -10,7 +10,7 @@ The app starts empty with no seeded sample invention and no mock mode. Submissio
 - **Compact Live Spec ("What Ember Understands").** Four inline blocks beside the chat—`Concept & mechanism`, `How it differs / Not this`, `Key constraints`, and `Rejected paths`—with one-click **Accept**, **Reject**, and **Edit** ([invention-spec.md](invention-spec.md)).
 - **Draw first, then record walkthrough (`Show the idea`).** The inventor sketches first on optional sheet views (`Perspective`, `Front`, `Side`, `Top`, `How it moves`) with the mic off and no clock pressure, then clicks **Record explanation** to narrate and point over the finished drawings—or uploads an existing video ([show-the-idea.md](show-the-idea.md)). `ffmpeg` trims silence and static stretches, scales frames down, drops unchanged frames, checks `POST /v1/responses/input_tokens` (`<= 200K`), and sends the MP4 to `muse-ember-1.0`. No video-generation API.
 - **Invention memory and recall.** Local SQLite hybrid store (`sqlite-vec` + `FTS5` with Ollama `nomic-embed-text`) holding `distinction`, `rejection`, `drift_correction`, `rationale`, and `video_grounding`, plus isolated `comparison_cards` ([invention-memory.md](invention-memory.md)). On `POST /v1/responses` (`include: ["reasoning.encrypted_content"]`), `recall_invention` runs inside Ember's reasoning loop (max 3 per turn), replays `encrypted_content`, and renders a visible Recall Pause in chat.
-- **Guided Viability Verdict.** Patent closeness comes from the USPTO Open Data Portal (`USPTO_API_KEY`). Existing-product discovery (Real Need vs. Market Bloat) uses Ember's built-in `web_search` plus URLs the inventor adds/removes ([viability-verdict.md](viability-verdict.md)). Candidates without a verified URL are discarded.
+- **Guided Viability Verdict.** Patent closeness comes from Google Patents via SerpApi (`SERPAPI_API_KEY`). Existing-product discovery (Real Need vs. Market Bloat) uses Ember's built-in `web_search` plus URLs the inventor adds/removes ([viability-verdict.md](viability-verdict.md)). Candidates without a verified URL are discarded.
 - **Spend & live calls.** Every call is a live `muse-ember-1.0` request logged from returned token counts. Missing `MODEL_API_KEY` shows a clear error without fabricating output. Through **December 2, 2026 at 9:00 PM ET**, a non-blocking warning appears across the app once computed spend reaches `$8` (staying safely under the `$10` disqualification cap).
 
 ## Product invariants
@@ -18,7 +18,7 @@ The app starts empty with no seeded sample invention and no mock mode. Submissio
 1. Every invention owns its chat, spec entries, walkthrough video assets, memory items, comparison cards, viability verdict sections, assessments, and usage rows (`invention_id` scoped on every read/write).
 2. Confirmed Spec entries change only when the inventor writes/edits them or clicks **Accept** on an inline proposal. Rejecting a proposal leaves the Confirmed Spec untouched and writes an active `rejection` guardrail.
 3. Unaccepted Ember proposals are never indexed into Invention Memory as truth. Editing or replacing a Spec entry automatically marks its prior `rationale` / `video_grounding` rows `superseded`.
-4. External patent and product claims require a real source (USPTO application number or verified URL). Unsourced claims stay unknown.
+4. External patent and product claims require a real source (patent publication number or verified URL). Unsourced claims stay unknown.
 5. Each Ember response (including each `recall_invention` continuation) records model id, input tokens, cached tokens, output tokens, and reasoning tokens. Missing counts stay `unknown` and mark the dollar total incomplete rather than guessing.
 6. Missing keys, missing `ffmpeg`, or offline Ollama embeddings explain their state clearly without fabricating data.
 
@@ -31,7 +31,7 @@ The app starts empty with no seeded sample invention and no mock mode. Submissio
 **Target: Immediate cleanup pass.**
 
 - Remove leftover mock mode, video-generation settings, eBay settings, `DEMO_INVENTION`, and `INVENTIT_BUDGET_USD` hard-stop leftovers from `inventit/`, replacing with `INVENTIT_SPEND_WARN_USD=8.0`.
-- Verify `/health` reports `MODEL_API_KEY` presence, `USPTO_API_KEY` presence, `ffmpeg` (libx264 + AAC) availability, and local Ollama `nomic-embed-text` reachability.
+- Verify `/health` reports `MODEL_API_KEY` presence, `SERPAPI_API_KEY` presence, `ffmpeg` (libx264 + AAC) availability, and local Ollama `nomic-embed-text` reachability.
 - Confirm empty starting state and live `POST /v1/responses` probe.
 
 **Exit gate**
@@ -77,13 +77,13 @@ The app starts empty with no seeded sample invention and no mock mode. Submissio
 
 **Target: November 30–December 1.**
 
-- **USPTO Patent Check:** Server-side `POST https://api.uspto.gov/api/v1/patent/applications/search` query from Confirmed Spec + distinctions; trimmed records saved in `comparison_cards` with working public USPTO links; Ember closeness & mechanical-fork analysis + `distinction` guard distillation.
+- **Patent Check:** Google Patents via SerpApi query (or MCP tool) from Confirmed Spec + distinctions; trimmed records saved in `comparison_cards` with working public Google Patents links; Ember closeness & mechanical-fork analysis + `distinction` guard distillation.
 - **Real Need vs. Market Bloat:** Ember `web_search` + inventor URL add/remove; verified-URL enforcement; functional overlap vs. lookalikes + candid bloat-vs-meaningful-need verdict.
 - **Ease to Market & Likely Troubles + Who Needs It:** Structured evaluation of build difficulty, realistic paths to market, concrete engineering/cost/adoption troubles (incorporating `concept_lock` unknowns), target buyer lock, and directional demand signals.
 - **Two-pass Viability Score ([rating.md](rating.md)):** Pass 1 criterion scoring + Pass 2 skeptical `muse-ember-1.0` Challenge Pass (armed with `drift_correction`, `rejection`, and `unverified_assumptions`); deterministic Python calculation of Potential Score (`0–100`) and Confidence (`%` + `Preliminary` mark); score delta tracking; criterion dispute button and **Discuss in Chat →** jumps; list-wide check runner.
 
 **Exit gate**
-- Running **Viability Investigation** populates all five `Viability Verdict` cards with working USPTO and product URLs, honest unknown handling, and verified score/confidence math, and updates the `All inventions` comparison list.
+- Running **Viability Investigation** populates all five `Viability Verdict` cards with working patent and product URLs, honest unknown handling, and verified score/confidence math, and updates the `All inventions` comparison list.
 
 ### Phase 5 — Recording polish & hackathon submission
 
@@ -106,7 +106,7 @@ Phase 2: Live /v1/responses + usage ledger + 4-block Live Spec + Invention Memor
    ↓
 Phase 3: Draw-first sketch studio + walkthrough recorder + ffmpeg cut + Ember watch
    ↓
-Phase 4: Viability Verdict pipeline (USPTO → Bloat vs. Need → Market/Troubles → Challenged Score)
+Phase 4: Viability Verdict pipeline (Patents → Bloat vs. Need → Market/Troubles → Challenged Score)
    ↓
 Phase 5: Camera polish, live multi-invention run, usage trace, <=3m contest video
 ```

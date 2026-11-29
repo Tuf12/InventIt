@@ -93,7 +93,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fts_memory_items USING fts5(
     tokenize = 'porter unicode61'
 );
 
--- Isolated external evidence (USPTO patents & verified-URL market products)
+-- Isolated external evidence (prior art patents & verified-URL market products)
 CREATE TABLE IF NOT EXISTS comparison_cards (
     id TEXT PRIMARY KEY,
     invention_id TEXT NOT NULL REFERENCES inventions(id) ON DELETE CASCADE,

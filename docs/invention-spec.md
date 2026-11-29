@@ -17,7 +17,7 @@ The live spec keeps four focused blocks visible beside the chat:
 | **3. Key constraints** | Non-negotiables: target person/environment, limits, materials, power/cost rules, and must-haves. |
 | **4. Rejected paths** | Approaches, parts, materials, or buyer assumptions that were ruled out, paired with a short reason so Ember does not suggest them again. |
 
-External findings—USPTO patents, competitor products, market-bloat checks, build/market paths, trouble spots, and scores—stay out of this spec and live in **`Viability Verdict`** ([viability-verdict.md](viability-verdict.md), [screens.md](screens.md)) as sourced external evidence.
+External findings—prior art patents, competitor products, market-bloat checks, build/market paths, trouble spots, and scores—stay out of this spec and live in **`Viability Verdict`** ([viability-verdict.md](viability-verdict.md), [screens.md](screens.md)) as sourced external evidence.
 
 ## Entry statuses and inline control
 

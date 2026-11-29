@@ -29,6 +29,13 @@ def load_env_file(path: Path | None = None) -> None:
             os.environ.setdefault(key, value)
 
 
+def _env_flag(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str
@@ -38,9 +45,13 @@ class Settings:
     meta_base_url: str
     api_key_configured: bool
     spend_warn_usd: float
-    uspto_key_configured: bool
+    serpapi_key_configured: bool
+    serpapi_max_searches_total: int
+    serpapi_max_searches_per_invention: int
     ollama_base_url: str
     embedding_model: str
+    dev_reload: bool
+    open_browser: bool
 
 
 def load_settings() -> Settings:
@@ -54,6 +65,14 @@ def load_settings() -> Settings:
     except ValueError:
         spend_warn = 8.0
     try:
+        serpapi_max_total = int(os.environ.get("INVENTIT_SERPAPI_MAX_SEARCHES_TOTAL", "3") or "3")
+    except ValueError:
+        serpapi_max_total = 3
+    try:
+        serpapi_max_per_inv = int(os.environ.get("INVENTIT_SERPAPI_MAX_SEARCHES_PER_INVENTION", "3") or "3")
+    except ValueError:
+        serpapi_max_per_inv = 3
+    try:
         port = int(os.environ.get("INVENTIT_PORT", "8787") or "8787")
     except ValueError:
         port = 8787
@@ -66,7 +85,11 @@ def load_settings() -> Settings:
         meta_base_url=os.environ.get("META_BASE_URL", META_BASE_URL).strip() or META_BASE_URL,
         api_key_configured=bool(os.environ.get("MODEL_API_KEY", "").strip()),
         spend_warn_usd=spend_warn,
-        uspto_key_configured=bool(os.environ.get("USPTO_API_KEY", "").strip()),
+        serpapi_key_configured=bool(os.environ.get("SERPAPI_API_KEY", "").strip()),
+        serpapi_max_searches_total=serpapi_max_total,
+        serpapi_max_searches_per_invention=serpapi_max_per_inv,
         ollama_base_url=os.environ.get("OLLAMA_BASE_URL", OLLAMA_BASE_URL).strip() or OLLAMA_BASE_URL,
         embedding_model=os.environ.get("INVENTIT_EMBEDDING_MODEL", EMBEDDING_MODEL).strip() or EMBEDDING_MODEL,
+        dev_reload=_env_flag("INVENTIT_DEV_RELOAD", True),
+        open_browser=_env_flag("INVENTIT_OPEN_BROWSER", True),
     )

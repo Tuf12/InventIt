@@ -12,7 +12,7 @@ Each criterion is 0 to 10. The weight is the most that criterion can contribute 
 | --- | --- | --- |
 | Problem / need | 15 | How real, painful, frequent, and costly the problem is, from the Confirmed Spec and the walkthrough video. |
 | Differentiation | 15 | Whether it solves the job in a meaningfully distinct way rather than adding market bloat, from Real Need vs. Market Bloat and the defined differences. |
-| Patentability | 10 | How close the USPTO records are. This is a reading of those records, not a legal opinion. |
+| Patentability | 10 | How close the patent records are. This is a reading of those records, not a legal opinion. |
 | Feasibility | 15 | Whether the actual mechanism can be built reliably without fatal physics or assembly traps, from Ease to Market & Build Reality. |
 | Market potential | 15 | Whether real people actively need this and spend money solving the pain, from Who Needs It & Demand Reality. Review counts are a signal, not a census. |
 | Economic viability | 10 | Whether unit cost, selling price, and paths to market line up, from competitor pricing, build difficulty, and realistic market paths. |
@@ -59,7 +59,7 @@ The number is one of four outputs.
 ## How a score gets made
 
 1. **Preliminary spec check (optional early check).** Ember can score what the Confirmed Spec and walkthrough video alone support (`Problem / need`, `Development readiness`), leaving external-evidence criteria unscored (`Preliminary`).
-2. **Full Viability Investigation.** After USPTO Patents, Real Need vs. Market Bloat, Ease of Bringing to Market & Likely Troubles, and Who Actually Needs It have run, Ember scores every supported criterion citing those findings. A cheap existing product that already solves the pain lowers differentiation and practical advantage even if feasibility is high.
+2. **Full Viability Investigation.** After Patent Closeness (Google Patents), Real Need vs. Market Bloat, Ease of Bringing to Market & Likely Troubles, and Who Actually Needs It have run, Ember scores every supported criterion citing those findings. A cheap existing product that already solves the pain lowers differentiation and practical advantage even if feasibility is high.
 3. **Challenge pass.** A second `muse-ember-1.0` pass critiques Pass 1's scores—specifically checking for optimism bias, overlooked engineering/market troubles, and neighbor-product substitution using active `drift_correction` and `rejection` records plus Pass 1's `unverified_assumptions` ([invention-memory.md](invention-memory.md)). The contest build never calls another model to grade Ember.
 4. **Verdict calculation.** Python calculates the normalized Potential Score and Evidence Confidence from the challenged criterion numbers, and displays them at the top of **`Viability Verdict`** alongside a candid written takeaway: **Worth pursuing / Proceed with caution / Needs a rethink**, Strongest Attribute, Biggest Risk/Trouble, Critical Unknown, and Next Action.
 

@@ -43,6 +43,32 @@
     { key: "development_readiness", label: "Development readiness", weight: 10 },
   ];
 
+  const SHEET_VIEWS = [
+    { key: "perspective", label: "1. Perspective", banner: "VIEW 1: PERSPECTIVE" },
+    { key: "front", label: "2. Front", banner: "VIEW 2: FRONT" },
+    { key: "side", label: "3. Side", banner: "VIEW 3: SIDE" },
+    { key: "top", label: "4. Top", banner: "VIEW 4: TOP" },
+    { key: "how_it_moves", label: "5. How it moves", banner: "VIEW 5: HOW IT MOVES" },
+  ];
+
+  const VERDICT_STEPS_META = [
+    { key: "patents", num: 1, label: "Google Patents", short: "Patents" },
+    { key: "market_bloat", num: 2, label: "Real Need vs. Bloat", short: "Market Bloat" },
+    { key: "ease_and_troubles", num: 3, label: "Ease & Troubles", short: "Ease & Troubles" },
+    { key: "who_needs_it", num: 4, label: "Who Needs It", short: "Buyer Reality" },
+    { key: "score", num: 5, label: "Challenge Score", short: "Challenge Score" },
+  ];
+
+  function emptyViewsMap() {
+    return {
+      perspective: [],
+      front: [],
+      side: [],
+      top: [],
+      how_it_moves: [],
+    };
+  }
+
   const state = {
     runtime: null,
     usage: null,
@@ -54,6 +80,56 @@
     studioCollapsed: false,
     openAddBlock: null,
     editingEntryId: null,
+    chatSending: false,
+    pendingUserMessage: "",
+    videoWatching: false,
+    verdictRunning: false,
+    verdictRunningStep: null,
+    verdictInventionId: null,
+    disputingCriterionKey: null,
+    showCustomPatentQuery: false,
+    customPatentQueryDraft: "",
+    listRunnerActive: false,
+    listRunnerStopRequested: false,
+    listRunnerLabel: "",
+  };
+
+  const studio = {
+    loadedInventionId: null,
+    activeView: "perspective",
+    views: emptyViewsMap(),
+    undoStacks: emptyViewsMap(),
+    redoStacks: emptyViewsMap(),
+    preDragSnapshot: null,
+    hasModifiedInDrag: false,
+    lastErasePos: null,
+    tool: "pen",        // "pen" | "line" | "arrow" | "eraser"
+    color: "#151a18",
+    width: 4.5,
+    isPointerDown: false,
+    draftStroke: null,
+    saveTimer: null,
+    saveLabel: "Mic off · Draw freely",
+
+    // Live explanation recording state
+    recording: false,
+    recStartMs: 0,
+    recTimerId: null,
+    rafId: null,
+    mediaRecorder: null,
+    micStream: null,
+    canvasStream: null,
+    recChunks: [],
+    recCancelled: false,
+    hasMicAudio: false,
+    pointerPos: null,
+    activeCallout: null,
+    calloutTrails: [],
+
+    // ffmpeg prepare / preview state
+    preparing: false,
+    preparedAsset: null,
+    dismissedAssetId: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -113,6 +189,7 @@
     const parts = raw.split("/").filter(Boolean);
 
     if (parts[0] === "settings") {
+      stopActiveRecordingCleanup(true);
       state.screen = "settings";
       state.activeInventionId = null;
       renderAll();
@@ -122,6 +199,9 @@
     if (parts[0] === "inventions" && parts[1]) {
       const invId = parts[1];
       const sub = parts[2] === "verdict" ? "verdict" : "define";
+      if (state.activeInventionId && state.activeInventionId !== invId) {
+        stopActiveRecordingCleanup(true);
+      }
       state.screen = "invention";
       state.subview = sub;
       if (state.activeInventionId !== invId || !state.activeDetail) {
@@ -129,7 +209,10 @@
           state.activeInventionId = invId;
           state.openAddBlock = null;
           state.editingEntryId = null;
+          state.disputingCriterionKey = null;
+          state.showCustomPatentQuery = false;
           state.activeDetail = await apiFetch(`/api/inventions/${encodeURIComponent(invId)}`);
+          loadStudioForDetail(state.activeDetail);
         } catch (err) {
           showError(err.message);
           state.screen = "list";
@@ -144,6 +227,7 @@
       return;
     }
 
+    stopActiveRecordingCleanup(true);
     state.screen = "list";
     state.activeInventionId = null;
     renderAll();
@@ -225,6 +309,21 @@
 
     if (isEmpty) return;
 
+    const runnerBanner = $("list-runner-banner");
+    if (runnerBanner) {
+      runnerBanner.classList.toggle("hidden", !state.listRunnerActive);
+      if (state.listRunnerActive) {
+        $("list-runner-text").textContent = state.listRunnerLabel || "Running sequential viability checks…";
+      }
+    }
+    const checkAllBtn = $("check-all-btn");
+    if (checkAllBtn) {
+      checkAllBtn.disabled = state.listRunnerActive || state.verdictRunning;
+      checkAllBtn.textContent = state.listRunnerActive
+        ? "Running List Checks…"
+        : "Run Ready Check Across List";
+    }
+
     const grid = $("invention-cards-grid");
     grid.innerHTML = state.inventions
       .map((inv) => {
@@ -276,7 +375,7 @@
     const runtime = state.runtime || {};
     const emberOk = runtime.ember && runtime.ember.api_key_configured;
     const ffmpegOk = runtime.video && runtime.video.ffmpeg && runtime.video.ffmpeg.available;
-    const usptoOk = runtime.uspto && runtime.uspto.api_key_configured;
+    const patentOk = runtime.patent && runtime.patent.api_key_configured;
 
     $("inv-title").textContent = inv.name;
     $("inv-spec-version").textContent = `Spec v${inv.spec_version}`;
@@ -318,21 +417,1011 @@
     $("subview-define").classList.toggle("hidden", !isDefine);
     $("subview-verdict").classList.toggle("hidden", isDefine);
 
-    // Studio status
+    // Studio status & canvas
     $("studio-ffmpeg-pill").textContent = ffmpegOk ? "ffmpeg (libx264 + AAC) ready" : "ffmpeg missing on PATH";
     $("studio-body").classList.toggle("hidden", state.studioCollapsed);
     $("toggle-studio-body-btn").textContent = state.studioCollapsed ? "Expand Studio" : "Collapse Studio";
+    if (studio.loadedInventionId !== inv.id) {
+      loadStudioForDetail(detail);
+    }
+    renderStudioControls(detail, emberOk, ffmpegOk);
+    renderSketchCanvas();
 
     renderChatPanel(detail, emberOk);
     renderSpecPanel(detail);
-    renderVerdictView(detail, emberOk, usptoOk);
+    renderVerdictView(detail, emberOk, patentOk);
+  }
+
+  // --- Sketch Studio & Walkthrough Recorder Engine ---
+
+  function loadStudioForDetail(detail) {
+    if (!detail || !detail.invention) return;
+    const invId = detail.invention.id;
+    studio.loadedInventionId = invId;
+    const nextViews = emptyViewsMap();
+    const rawSheet = detail.sketch_sheet || {};
+    let firstPopulatedView = null;
+    for (const v of SHEET_VIEWS) {
+      if (Array.isArray(rawSheet[v.key])) {
+        nextViews[v.key] = rawSheet[v.key].slice();
+        if (!firstPopulatedView && nextViews[v.key].length > 0) {
+          firstPopulatedView = v.key;
+        }
+      }
+    }
+    studio.views = nextViews;
+    studio.undoStacks = emptyViewsMap();
+    studio.redoStacks = emptyViewsMap();
+    studio.preDragSnapshot = null;
+    studio.hasModifiedInDrag = false;
+    studio.lastErasePos = null;
+    studio.activeView = firstPopulatedView || "perspective";
+    studio.draftStroke = null;
+    studio.calloutTrails = [];
+    studio.pointerPos = null;
+    studio.saveLabel = "Mic off · Draw freely";
+
+    // Restore latest ready (unwatched) video cut for this invention if present
+    const readyTake = (detail.video_assets || []).find(
+      (a) => a.status === "ready" && a.has_edited_mp4 && a.id !== studio.dismissedAssetId
+    );
+    studio.preparedAsset = readyTake || null;
+    studio.previewPartIndex = 1;
+  }
+
+  function scheduleSketchSave(immediate = false) {
+    if (!state.activeInventionId) return;
+    const targetInvId = state.activeInventionId;
+    if (studio.saveTimer) {
+      clearTimeout(studio.saveTimer);
+      studio.saveTimer = null;
+    }
+
+    const doSave = async () => {
+      studio.saveLabel = "Saving sheet…";
+      const el = $("studio-save-state");
+      if (el && !studio.recording) el.textContent = studio.saveLabel;
+      try {
+        await apiFetch(`/api/inventions/${encodeURIComponent(targetInvId)}/sketch-sheet`, {
+          method: "PUT",
+          body: JSON.stringify({ views: studio.views }),
+        });
+        if (state.activeDetail && state.activeInventionId === targetInvId) {
+          state.activeDetail.sketch_sheet = JSON.parse(JSON.stringify(studio.views));
+        }
+        studio.saveLabel = "Saved · Mic off";
+      } catch (_) {
+        studio.saveLabel = "Local draft";
+      }
+      if (el && !studio.recording) el.textContent = studio.saveLabel;
+    };
+
+    if (immediate) {
+      return doSave();
+    }
+    studio.saveTimer = setTimeout(doSave, 450);
+    return Promise.resolve();
+  }
+
+  function formatDuration(sec) {
+    const total = Math.max(0, Math.floor(Number(sec) || 0));
+    const mm = String(Math.floor(total / 60)).padStart(2, "0");
+    const ss = String(total % 60).padStart(2, "0");
+    return `${mm}:${ss}`;
+  }
+
+  function distToSegment(px, py, x1, y1, x2, y2) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq === 0) return Math.hypot(px - x1, py - y1);
+    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+    return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  }
+
+  function getEraserRadius() {
+    if (studio.width <= 1.8) return 6;
+    if (studio.width <= 3.0) return 11;
+    if (studio.width <= 5.5) return 18;
+    return 28;
+  }
+
+  function pushUndoSnapshot(viewKey, snapshotJson) {
+    if (!studio.undoStacks[viewKey]) {
+      studio.undoStacks[viewKey] = [];
+    }
+    const stack = studio.undoStacks[viewKey];
+    if (stack.length > 0 && stack[stack.length - 1] === snapshotJson) {
+      return;
+    }
+    stack.push(snapshotJson);
+    if (stack.length > 50) {
+      stack.shift();
+    }
+    if (studio.redoStacks[viewKey]) {
+      studio.redoStacks[viewKey] = [];
+    }
+  }
+
+  function performUndo(viewKey) {
+    if (studio.recording || studio.preparing || state.videoWatching) return;
+    const undoStack = studio.undoStacks[viewKey];
+    const currentList = studio.views[viewKey] || [];
+    if (!undoStack || undoStack.length === 0) {
+      if (currentList.length > 0) {
+        if (!studio.redoStacks[viewKey]) studio.redoStacks[viewKey] = [];
+        studio.redoStacks[viewKey].push(JSON.stringify(currentList));
+        currentList.pop();
+        scheduleSketchSave(false);
+        renderInventionScreen();
+      }
+      return;
+    }
+
+    const prevJson = undoStack.pop();
+    if (!studio.redoStacks[viewKey]) studio.redoStacks[viewKey] = [];
+    studio.redoStacks[viewKey].push(JSON.stringify(currentList));
+
+    try {
+      studio.views[viewKey] = JSON.parse(prevJson);
+    } catch (_) {}
+    scheduleSketchSave(false);
+    renderInventionScreen();
+  }
+
+  function performRedo(viewKey) {
+    if (studio.recording || studio.preparing || state.videoWatching) return;
+    const redoStack = studio.redoStacks[viewKey];
+    if (!redoStack || redoStack.length === 0) return;
+
+    const nextJson = redoStack.pop();
+    if (!studio.undoStacks[viewKey]) studio.undoStacks[viewKey] = [];
+    studio.undoStacks[viewKey].push(JSON.stringify(studio.views[viewKey] || []));
+
+    try {
+      studio.views[viewKey] = JSON.parse(nextJson);
+    } catch (_) {}
+    scheduleSketchSave(false);
+    renderInventionScreen();
+  }
+
+  function eraseLineOrArrowWithCircle(stroke, cx, cy, r) {
+    const effR = Math.max(r, r + (Number(stroke.width) || 4.5) * 0.35);
+    const x1 = stroke.x1, y1 = stroke.y1, x2 = stroke.x2, y2 = stroke.y2;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const a = dx * dx + dy * dy;
+    if (a < 1e-9) {
+      const d = Math.hypot(x1 - cx, y1 - cy);
+      return d <= effR ? [] : [stroke];
+    }
+    const vx = x1 - cx;
+    const vy = y1 - cy;
+    const b = 2 * (vx * dx + vy * dy);
+    const c = vx * vx + vy * vy - effR * effR;
+    const disc = b * b - 4 * a * c;
+    if (disc < 0) {
+      const d = Math.hypot(x1 - cx, y1 - cy);
+      return d <= effR ? [] : [stroke];
+    }
+    const sqrtDisc = Math.sqrt(disc);
+    const t1 = (-b - sqrtDisc) / (2 * a);
+    const t2 = (-b + sqrtDisc) / (2 * a);
+    const tInStart = Math.max(0, t1);
+    const tInEnd = Math.min(1, t2);
+    if (tInStart >= tInEnd - 1e-4) {
+      const d = Math.hypot(x1 - cx, y1 - cy);
+      return d <= effR ? [] : [stroke];
+    }
+
+    const out = [];
+    if (tInStart > 1e-4) {
+      const endX = Math.round((x1 + tInStart * dx) * 10) / 10;
+      const endY = Math.round((y1 + tInStart * dy) * 10) / 10;
+      if (Math.hypot(endX - x1, endY - y1) >= 2) {
+        out.push({
+          ...stroke,
+          type: "line",
+          x1,
+          y1,
+          x2: endX,
+          y2: endY,
+        });
+      }
+    }
+
+    if (tInEnd < 1 - 1e-4) {
+      const startX = Math.round((x1 + tInEnd * dx) * 10) / 10;
+      const startY = Math.round((y1 + tInEnd * dy) * 10) / 10;
+      if (Math.hypot(x2 - startX, y2 - startY) >= 2) {
+        out.push({
+          ...stroke,
+          x1: startX,
+          y1: startY,
+          x2,
+          y2,
+        });
+      }
+    }
+
+    return out;
+  }
+
+  function erasePenStrokeWithCircle(stroke, cx, cy, r) {
+    const points = stroke.points;
+    if (!Array.isArray(points) || points.length === 0) return [];
+    const effR = Math.max(r, r + (Number(stroke.width) || 4.5) * 0.35);
+
+    if (points.length === 1) {
+      const d = Math.hypot(points[0][0] - cx, points[0][1] - cy);
+      return d <= effR ? [] : [stroke];
+    }
+
+    const subPolylines = [];
+    let currentPoly = [];
+
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const [x1, y1] = points[i];
+      const [x2, y2] = points[i + 1];
+
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const a = dx * dx + dy * dy;
+
+      if (a < 1e-9) {
+        const d = Math.hypot(x1 - cx, y1 - cy);
+        if (d > effR) {
+          if (currentPoly.length === 0) currentPoly.push([x1, y1]);
+        } else {
+          if (currentPoly.length >= 2) subPolylines.push(currentPoly);
+          currentPoly = [];
+        }
+        continue;
+      }
+
+      const vx = x1 - cx;
+      const vy = y1 - cy;
+      const b = 2 * (vx * dx + vy * dy);
+      const c = vx * vx + vy * vy - effR * effR;
+      const disc = b * b - 4 * a * c;
+
+      if (disc < 0) {
+        const d = Math.hypot(x1 - cx, y1 - cy);
+        if (d > effR) {
+          if (currentPoly.length === 0) currentPoly.push([x1, y1]);
+          currentPoly.push([x2, y2]);
+        } else {
+          if (currentPoly.length >= 2) subPolylines.push(currentPoly);
+          currentPoly = [];
+        }
+        continue;
+      }
+
+      const sqrtDisc = Math.sqrt(disc);
+      const t1 = (-b - sqrtDisc) / (2 * a);
+      const t2 = (-b + sqrtDisc) / (2 * a);
+      const tInStart = Math.max(0, t1);
+      const tInEnd = Math.min(1, t2);
+
+      if (tInStart >= tInEnd - 1e-4) {
+        const d = Math.hypot(x1 - cx, y1 - cy);
+        if (d > effR) {
+          if (currentPoly.length === 0) currentPoly.push([x1, y1]);
+          currentPoly.push([x2, y2]);
+        } else {
+          if (currentPoly.length >= 2) subPolylines.push(currentPoly);
+          currentPoly = [];
+        }
+        continue;
+      }
+
+      if (tInStart > 1e-4) {
+        const enterX = Math.round((x1 + tInStart * dx) * 10) / 10;
+        const enterY = Math.round((y1 + tInStart * dy) * 10) / 10;
+        if (currentPoly.length === 0) currentPoly.push([x1, y1]);
+        currentPoly.push([enterX, enterY]);
+        if (currentPoly.length >= 2) subPolylines.push(currentPoly);
+        currentPoly = [];
+      } else {
+        if (currentPoly.length >= 2) subPolylines.push(currentPoly);
+        currentPoly = [];
+      }
+
+      if (tInEnd < 1 - 1e-4) {
+        const exitX = Math.round((x1 + tInEnd * dx) * 10) / 10;
+        const exitY = Math.round((y1 + tInEnd * dy) * 10) / 10;
+        currentPoly = [[exitX, exitY], [x2, y2]];
+      }
+    }
+
+    if (currentPoly.length >= 2) {
+      subPolylines.push(currentPoly);
+    }
+
+    const validPolies = subPolylines.filter((poly) => {
+      if (poly.length < 2) return false;
+      let len = 0;
+      for (let i = 0; i < poly.length - 1; i += 1) {
+        len += Math.hypot(poly[i + 1][0] - poly[i][0], poly[i + 1][1] - poly[i][1]);
+      }
+      return len >= 1.5;
+    });
+
+    return validPolies.map((pts) => {
+      const cleanPts = [pts[0]];
+      for (let i = 1; i < pts.length; i += 1) {
+        if (Math.hypot(pts[i][0] - cleanPts[cleanPts.length - 1][0], pts[i][1] - cleanPts[cleanPts.length - 1][1]) > 0.5) {
+          cleanPts.push(pts[i]);
+        }
+      }
+      return {
+        ...stroke,
+        points: cleanPts,
+      };
+    });
+  }
+
+  function eraseStrokesAt(viewKey, cx, cy, r) {
+    const list = studio.views[viewKey] || [];
+    if (!list.length) return false;
+
+    let modified = false;
+    const nextList = [];
+
+    for (const stroke of list) {
+      if (stroke.type === "pen") {
+        const res = erasePenStrokeWithCircle(stroke, cx, cy, r);
+        if (res.length !== 1 || res[0] !== stroke) {
+          modified = true;
+        }
+        for (const s of res) nextList.push(s);
+      } else if (stroke.type === "line" || stroke.type === "arrow") {
+        const res = eraseLineOrArrowWithCircle(stroke, cx, cy, r);
+        if (res.length !== 1 || res[0] !== stroke) {
+          modified = true;
+        }
+        for (const s of res) nextList.push(s);
+      } else {
+        nextList.push(stroke);
+      }
+    }
+
+    if (modified) {
+      studio.views[viewKey] = nextList;
+      return true;
+    }
+    return false;
+  }
+
+  function drawArrowhead(ctx, x1, y1, x2, y2, width, color) {
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLen = Math.max(12, width * 3.1);
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6.5), y2 - headLen * Math.sin(angle - Math.PI / 6.5));
+    ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6.5), y2 - headLen * Math.sin(angle + Math.PI / 6.5));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSingleStroke(ctx, s) {
+    if (!s) return;
+    const color = s.color || "#151a18";
+    const width = Number(s.width) || 4.5;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (s.type === "pen" && Array.isArray(s.points) && s.points.length > 0) {
+      ctx.beginPath();
+      ctx.moveTo(s.points[0][0], s.points[0][1]);
+      for (let i = 1; i < s.points.length; i += 1) {
+        ctx.lineTo(s.points[i][0], s.points[i][1]);
+      }
+      if (s.points.length === 1) {
+        ctx.lineTo(s.points[0][0] + 0.5, s.points[0][1] + 0.5);
+      }
+      ctx.stroke();
+    } else if (s.type === "line" || s.type === "arrow") {
+      ctx.beginPath();
+      ctx.moveTo(s.x1, s.y1);
+      ctx.lineTo(s.x2, s.y2);
+      ctx.stroke();
+      if (s.type === "arrow" && Math.hypot(s.x2 - s.x1, s.y2 - s.y1) > 4) {
+        drawArrowhead(ctx, s.x1, s.y1, s.x2, s.y2, width, color);
+      }
+    }
+    ctx.restore();
+  }
+
+  function renderSketchCanvas() {
+    const canvas = $("sketch-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+
+    // 1. Patent drafting sheet background + grid
+    ctx.fillStyle = "#fdfcf8";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = "#f0ede3";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 32; x < W; x += 32) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+    }
+    for (let y = 32; y < H; y += 32) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+    }
+    ctx.stroke();
+
+    // 2. Crisp sheet header baked into frames so muse-ember-1.0 sees the active view name
+    const viewMeta = SHEET_VIEWS.find((v) => v.key === studio.activeView) || SHEET_VIEWS[0];
+    const invTitle = (state.activeDetail && state.activeDetail.invention && state.activeDetail.invention.name) || "Invention";
+    ctx.fillStyle = "rgba(245, 243, 236, 0.92)";
+    ctx.fillRect(14, 12, Math.min(W - 28, 520), 28);
+    ctx.strokeStyle = "#dedbd0";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(14, 12, Math.min(W - 28, 520), 28);
+    ctx.fillStyle = "#49534e";
+    ctx.font = "700 12px Inter, ui-sans-serif, system-ui, sans-serif";
+    const bannerText = `${viewMeta.banner}  ·  ${invTitle.slice(0, 48)}`;
+    ctx.fillText(bannerText, 24, 30);
+
+    // 3. Committed vector strokes for active view
+    const strokes = studio.views[studio.activeView] || [];
+    if (strokes.length === 0 && !studio.draftStroke && !studio.recording) {
+      ctx.fillStyle = "#959e99";
+      ctx.font = "500 14px Inter, ui-sans-serif, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        `Sketch "${viewMeta.label}" here with Pen, Line, or Arrow — mic stays off while you draw.`,
+        W / 2,
+        H / 2
+      );
+      ctx.textAlign = "start";
+    } else {
+      for (const s of strokes) {
+        drawSingleStroke(ctx, s);
+      }
+    }
+
+    // 4. Live drag preview in Draw mode
+    if (!studio.recording && studio.draftStroke) {
+      drawSingleStroke(ctx, studio.draftStroke);
+    }
+
+    // 5. Live Pointer & Callout Spotlight overlay during Record Explanation mode
+    if (studio.recording) {
+      const now = performance.now();
+      studio.calloutTrails = studio.calloutTrails.filter((t) => now - t.createdAt < 2800);
+
+      for (const trail of studio.calloutTrails) {
+        if (trail.view !== studio.activeView || trail.points.length < 2) continue;
+        const age = (now - trail.createdAt) / 2800;
+        const alpha = Math.max(0, 0.85 * (1 - age));
+        ctx.save();
+        ctx.strokeStyle = `rgba(200, 80, 36, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(trail.points[0][0], trail.points[0][1]);
+        for (let i = 1; i < trail.points.length; i += 1) {
+          ctx.lineTo(trail.points[i][0], trail.points[i][1]);
+        }
+        ctx.stroke();
+        const n = trail.points.length;
+        if (Math.hypot(trail.points[n - 1][0] - trail.points[0][0], trail.points[n - 1][1] - trail.points[0][1]) > 18) {
+          drawArrowhead(
+            ctx,
+            trail.points[Math.max(0, n - 4)][0],
+            trail.points[Math.max(0, n - 4)][1],
+            trail.points[n - 1][0],
+            trail.points[n - 1][1],
+            5,
+            `rgba(200, 80, 36, ${alpha.toFixed(3)})`
+          );
+        }
+        ctx.restore();
+      }
+
+      if (studio.activeCallout && studio.activeCallout.points.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(200, 80, 36, 0.92)";
+        ctx.lineWidth = 6;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(studio.activeCallout.points[0][0], studio.activeCallout.points[0][1]);
+        for (let i = 1; i < studio.activeCallout.points.length; i += 1) {
+          ctx.lineTo(studio.activeCallout.points[i][0], studio.activeCallout.points[i][1]);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (studio.pointerPos) {
+        const [px, py] = studio.pointerPos;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(px, py, studio.isPointerDown ? 18 : 13, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(200, 80, 36, 0.22)";
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#c85024";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "#c85024";
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 6. Eraser cursor preview ring (when hovering or dragging with eraser in Draw mode)
+    if (!studio.recording && studio.tool === "eraser" && studio.pointerPos) {
+      const [ex, ey] = studio.pointerPos;
+      const r = getEraserRadius();
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(ex, ey, r, 0, Math.PI * 2);
+      ctx.fillStyle = studio.isPointerDown ? "rgba(200, 80, 36, 0.16)" : "rgba(200, 80, 36, 0.08)";
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = studio.isPointerDown ? "#c85024" : "rgba(73, 83, 78, 0.65)";
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2, 0, Math.PI * 2);
+      ctx.fillStyle = "#c85024";
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function renderStudioControls(detail, emberOk, ffmpegOk) {
+    // Sheet view tabs + stroke presence dots
+    document.querySelectorAll("[data-sheet-view]").forEach((btn) => {
+      const key = btn.getAttribute("data-sheet-view");
+      btn.classList.toggle("active", key === studio.activeView);
+      const dot = btn.querySelector("[data-slot-dot]");
+      if (dot) {
+        const hasStrokes = Array.isArray(studio.views[key]) && studio.views[key].length > 0;
+        dot.classList.toggle("hidden", !hasStrokes);
+      }
+    });
+
+    // Tool, color, width active states
+    document.querySelectorAll("[data-draw-tool]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-draw-tool") === studio.tool);
+    });
+    document.querySelectorAll("[data-draw-color]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-draw-color") === studio.color);
+    });
+    document.querySelectorAll("[data-draw-width]").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.getAttribute("data-draw-width")) === studio.width);
+    });
+
+    const undoBtn = $("studio-undo-btn");
+    const redoBtn = $("studio-redo-btn");
+    const viewKey = studio.activeView;
+    const canUndo = (studio.undoStacks[viewKey] && studio.undoStacks[viewKey].length > 0) ||
+                    (studio.views[viewKey] && studio.views[viewKey].length > 0);
+    const canRedo = studio.redoStacks[viewKey] && studio.redoStacks[viewKey].length > 0;
+
+    if (undoBtn) undoBtn.disabled = !canUndo || studio.recording || studio.preparing;
+    if (redoBtn) redoBtn.disabled = !canRedo || studio.recording || studio.preparing;
+
+    const toolbar = $("studio-draw-toolbar");
+    if (toolbar) {
+      toolbar.classList.toggle("locked", studio.recording || studio.preparing || state.videoWatching);
+    }
+
+    const frame = $("studio-canvas-frame");
+    if (frame) frame.classList.toggle("is-recording", studio.recording);
+    const hud = $("studio-recording-hud");
+    if (hud) hud.classList.toggle("hidden", !studio.recording);
+
+    const saveEl = $("studio-save-state");
+    if (saveEl) {
+      saveEl.textContent = studio.recording
+        ? studio.hasMicAudio
+          ? "● Recording Mic + Pointer Overlay"
+          : "● Recording Pointer Overlay (No Mic Detected)"
+        : studio.saveLabel;
+    }
+
+    const recBtn = $("studio-record-btn");
+    const stopBtn = $("studio-stop-btn");
+    const cancelBtn = $("studio-cancel-rec-btn");
+    const uploadLabel = $("studio-upload-label");
+    const uploadInput = $("studio-upload-input");
+
+    if (recBtn) {
+      recBtn.classList.toggle("hidden", studio.recording);
+      recBtn.disabled = !ffmpegOk || studio.preparing || state.videoWatching;
+      recBtn.textContent = studio.preparedAsset ? "● Record New Explanation" : "● Record Explanation";
+    }
+    if (stopBtn) stopBtn.classList.toggle("hidden", !studio.recording);
+    if (cancelBtn) cancelBtn.classList.toggle("hidden", !studio.recording);
+    if (uploadLabel) {
+      uploadLabel.classList.toggle("hidden", studio.recording);
+      if (uploadInput) uploadInput.disabled = !ffmpegOk || studio.preparing || state.videoWatching;
+    }
+
+    const capStatus = $("studio-capture-status");
+    if (capStatus) {
+      if (!ffmpegOk) {
+        capStatus.textContent = "ffmpeg is unavailable on PATH — video conversion is paused without faking output.";
+      } else if (studio.preparing) {
+        capStatus.textContent = "Running 2-pass ffmpeg silence + stillness cut and checking <=200K input tokens…";
+      } else if (state.videoWatching) {
+        capStatus.textContent = "Muse Ember is watching your compact MP4 and staging Live Spec proposals…";
+      } else if (studio.recording) {
+        capStatus.textContent = "Point or drag on the drawing to spotlight mechanisms · Click 1–5 tabs above to switch views live.";
+      } else {
+        const drawnCount = SHEET_VIEWS.filter((v) => (studio.views[v.key] || []).length > 0).length;
+        capStatus.textContent =
+          drawnCount > 0
+            ? `${drawnCount} view${drawnCount === 1 ? "" : "s"} drawn · Click Record Explanation (or upload a video) whenever you're ready.`
+            : "Draw 1 or more views with mic off, then click Record Explanation — or upload an existing video.";
+      }
+    }
+
+    // Preview card for prepared compact MP4
+    const stageGrid = $("studio-stage-grid");
+    const previewCard = $("studio-preview-card");
+    const asset = studio.preparedAsset;
+    if (!asset || studio.recording) {
+      if (stageGrid) stageGrid.classList.remove("has-preview");
+      if (previewCard) previewCard.classList.add("hidden");
+      return;
+    }
+
+    if (stageGrid) stageGrid.classList.add("has-preview");
+    if (previewCard) previewCard.classList.remove("hidden");
+
+    const vMeta = asset.views || {};
+    const parts = Array.isArray(vMeta.parts) && vMeta.parts.length > 0 ? vMeta.parts : null;
+    const hasMultipleParts = parts && parts.length > 1;
+
+    const curPartIdx = hasMultipleParts ? Math.min(Math.max(1, studio.previewPartIndex || 1), parts.length) : 1;
+    studio.previewPartIndex = curPartIdx;
+
+    const partsBar = $("studio-preview-parts-bar");
+    if (partsBar) {
+      if (hasMultipleParts) {
+        partsBar.classList.remove("hidden");
+        partsBar.innerHTML = parts
+          .map((p) => {
+            const isActive = p.part_index === curPartIdx;
+            const durStr = formatDuration(p.duration_sec);
+            const tokStr =
+              p.estimated_input_tokens != null ? ` · ${Number(p.estimated_input_tokens).toLocaleString()} tok` : "";
+            return `
+              <button type="button" class="preview-part-btn ${isActive ? "active" : ""}" data-switch-part="${p.part_index}">
+                Part ${p.part_index} of ${p.part_count} (${durStr}${tokStr})
+              </button>
+            `;
+          })
+          .join("");
+      } else {
+        partsBar.classList.add("hidden");
+        partsBar.innerHTML = "";
+      }
+    }
+
+    const streamUrl = `/api/inventions/${encodeURIComponent(detail.invention.id)}/video/${encodeURIComponent(asset.id)}/stream?part=${curPartIdx}`;
+    const videoEl = $("studio-preview-video");
+    const activeStreamKey = `${asset.id}_part${curPartIdx}`;
+    if (videoEl && videoEl.getAttribute("data-stream-key") !== activeStreamKey) {
+      videoEl.setAttribute("data-stream-key", activeStreamKey);
+      videoEl.src = streamUrl;
+    }
+
+    const activePartInfo = hasMultipleParts ? parts[curPartIdx - 1] : null;
+    const stats = (activePartInfo && activePartInfo.trim_stats) || vMeta.trim_stats || {};
+    const withinBudget = vMeta.within_budget !== false;
+    const estTokens = (activePartInfo && activePartInfo.estimated_input_tokens) || asset.estimated_input_tokens;
+
+    $("studio-preview-title").textContent = hasMultipleParts
+      ? asset.source_kind === "upload"
+        ? `Trimmed Upload Ready (${parts.length} parts)`
+        : `Trimmed Walkthrough Ready (${parts.length} parts)`
+      : asset.source_kind === "upload"
+      ? "Trimmed Upload Ready"
+      : "Trimmed Walkthrough Ready";
+
+    const tokBadge = $("studio-token-badge");
+    if (hasMultipleParts) {
+      tokBadge.className = "badge badge-confirmed";
+      tokBadge.textContent = `Split into ${parts.length} parts (each <= 200K tokens) ✓`;
+    } else if (estTokens != null) {
+      if (withinBudget) {
+        tokBadge.className = "badge badge-confirmed";
+        tokBadge.textContent = `${Number(estTokens).toLocaleString()} / 200K tokens ✓`;
+      } else {
+        tokBadge.className = "badge badge-danger";
+        tokBadge.textContent = `${Number(estTokens).toLocaleString()} > 200K limit`;
+      }
+    } else if (!emberOk) {
+      tokBadge.className = "badge badge-prelim";
+      tokBadge.textContent = "Tokens: Needs MODEL_API_KEY";
+    } else {
+      tokBadge.className = "badge badge-prelim";
+      tokBadge.textContent = "Tokens verified at send";
+    }
+
+    const rawSec = stats.raw_duration_sec != null ? `${stats.raw_duration_sec}s` : "?";
+    const cutSec =
+      (activePartInfo ? activePartInfo.duration_sec : asset.duration_sec) != null
+        ? `${activePartInfo ? activePartInfo.duration_sec : asset.duration_sec}s`
+        : `${stats.edited_duration_sec || "?"}s`;
+    const totalSecNote = hasMultipleParts ? ` · Total all parts: ${asset.duration_sec || "?"}s` : "";
+    const trimmedSec = stats.trimmed_sec ? ` (-${stats.trimmed_sec}s cut)` : "";
+    const dims = stats.width && stats.height ? ` · ${stats.width}×${stats.height}` : "";
+    const kb =
+      activePartInfo && activePartInfo.trim_stats && activePartInfo.trim_stats.size_bytes
+        ? ` · ${Math.max(1, Math.round(activePartInfo.trim_stats.size_bytes / 1024))} KB`
+        : stats.edited_bytes
+        ? ` · ${Math.max(1, Math.round(stats.edited_bytes / 1024))} KB MP4`
+        : "";
+    const partNote = hasMultipleParts
+      ? `<div><strong>Viewing:</strong> Part ${curPartIdx} of ${parts.length} (${cutSec})</div>`
+      : "";
+    const errLine = asset.error_detail
+      ? `<div style="color:var(--red);margin-top:4px;font-weight:600">${escapeHtml(asset.error_detail)}</div>`
+      : "";
+    $("studio-preview-telemetry").innerHTML = `
+      ${partNote}
+      <div><strong>Cut:</strong> Raw ${escapeHtml(rawSec)} → Part ${escapeHtml(cutSec)}${escapeHtml(trimmedSec)}${escapeHtml(totalSecNote)}</div>
+      <div><strong>Format:</strong> H.264${stats.has_audio ? " + AAC voice" : " (silent)"}${escapeHtml(dims)}${escapeHtml(kb)}</div>
+      ${errLine}
+    `;
+
+    const sendEmberBtn = $("studio-send-ember-btn");
+    if (sendEmberBtn) {
+      sendEmberBtn.disabled = !withinBudget || !emberOk || state.videoWatching || studio.preparing;
+      sendEmberBtn.textContent = state.videoWatching
+        ? "Muse Ember Watching Walkthrough…"
+        : hasMultipleParts
+        ? `Send Walkthrough (${parts.length} parts) to Muse Ember →`
+        : "Send Walkthrough to Muse Ember →";
+    }
+  }
+
+  function stopActiveRecordingCleanup(cancel = false) {
+    if (studio.recTimerId) {
+      clearInterval(studio.recTimerId);
+      studio.recTimerId = null;
+    }
+    if (studio.rafId) {
+      cancelAnimationFrame(studio.rafId);
+      studio.rafId = null;
+    }
+    if (cancel) {
+      studio.recCancelled = true;
+    }
+    if (studio.mediaRecorder && studio.mediaRecorder.state !== "inactive") {
+      try {
+        studio.mediaRecorder.stop();
+      } catch (_) {
+        // ignore stop error
+      }
+    }
+    if (studio.micStream) {
+      studio.micStream.getTracks().forEach((t) => t.stop());
+      studio.micStream = null;
+    }
+    if (studio.canvasStream) {
+      studio.canvasStream.getTracks().forEach((t) => t.stop());
+      studio.canvasStream = null;
+    }
+    studio.recording = false;
+    studio.activeCallout = null;
+    studio.pointerPos = null;
+  }
+
+  function pickRecorderMime(hasAudio) {
+    if (typeof MediaRecorder === "undefined") return "";
+    const candidates = hasAudio
+      ? [
+          "video/webm;codecs=vp8,opus",
+          "video/webm;codecs=vp9,opus",
+          "video/webm",
+          "video/mp4",
+        ]
+      : ["video/webm;codecs=vp8", "video/webm", "video/mp4"];
+    for (const mime of candidates) {
+      if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(mime)) {
+        return mime;
+      }
+    }
+    return "";
+  }
+
+  async function startExplanationRecording() {
+    if (studio.recording || studio.preparing || !state.activeInventionId) return;
+    clearError();
+    const canvas = $("sketch-canvas");
+    if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+      showError("This browser does not support HTML5 canvas MediaRecorder capture. You can still upload a video file.");
+      return;
+    }
+
+    await scheduleSketchSave(true);
+
+    let micStream = null;
+    let hasMic = false;
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: false,
+        });
+        hasMic = micStream.getAudioTracks().length > 0;
+      } catch (_) {
+        micStream = null;
+        hasMic = false;
+      }
+    }
+
+    const canvasStream = canvas.captureStream(15);
+    const combinedTracks = [...canvasStream.getVideoTracks()];
+    if (micStream) {
+      combinedTracks.push(...micStream.getAudioTracks());
+    }
+    const combinedStream = new MediaStream(combinedTracks);
+    const mimeType = pickRecorderMime(hasMic);
+    const recorder = mimeType
+      ? new MediaRecorder(combinedStream, { mimeType })
+      : new MediaRecorder(combinedStream);
+
+    studio.micStream = micStream;
+    studio.canvasStream = canvasStream;
+    studio.hasMicAudio = hasMic;
+    studio.mediaRecorder = recorder;
+    studio.recChunks = [];
+    studio.recCancelled = false;
+    studio.recording = true;
+    studio.recStartMs = Date.now();
+    studio.calloutTrails = [];
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        studio.recChunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = async () => {
+      const wasCancelled = studio.recCancelled;
+      const chunks = studio.recChunks.slice();
+      const recMime = recorder.mimeType || mimeType || "video/webm";
+      stopActiveRecordingCleanup(false);
+      renderInventionScreen();
+      if (wasCancelled || chunks.length === 0) return;
+
+      const blob = new Blob(chunks, { type: recMime });
+      const ext = recMime.includes("mp4") ? "mp4" : "webm";
+      await prepareVideoBlob(blob, `walkthrough.${ext}`, "walkthrough");
+    };
+
+    recorder.start(250);
+    $("studio-rec-timer").textContent = "00:00";
+    studio.recTimerId = setInterval(() => {
+      const sec = (Date.now() - studio.recStartMs) / 1000;
+      const el = $("studio-rec-timer");
+      if (el) el.textContent = formatDuration(sec);
+    }, 250);
+
+    const tickCanvas = () => {
+      if (!studio.recording) return;
+      renderSketchCanvas();
+      studio.rafId = requestAnimationFrame(tickCanvas);
+    };
+    studio.rafId = requestAnimationFrame(tickCanvas);
+    renderInventionScreen();
+  }
+
+  async function prepareVideoBlob(blobOrFile, filename, sourceKind) {
+    if (!state.activeInventionId) return;
+    clearError();
+    const targetInvId = state.activeInventionId;
+    studio.preparing = true;
+    studio.dismissedAssetId = null;
+    renderInventionScreen();
+
+    const fd = new FormData();
+    fd.append("file", blobOrFile, filename);
+    fd.append("source_kind", sourceKind);
+    fd.append("views_json", JSON.stringify(studio.views));
+    const noteEl = $("studio-watch-note");
+    if (noteEl && noteEl.value.trim()) {
+      fd.append("note", noteEl.value.trim());
+    }
+
+    try {
+      const resp = await fetch(`/api/inventions/${encodeURIComponent(targetInvId)}/video/prepare`, {
+        method: "POST",
+        body: fd,
+      });
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch (_) {
+        data = null;
+      }
+      if (!resp.ok) {
+        throw new Error((data && (data.detail || data.error)) || `Video preparation failed (${resp.status})`);
+      }
+      studio.preparing = false;
+      if (state.activeInventionId === targetInvId) {
+        state.activeDetail = data.detail;
+        studio.preparedAsset = data.asset;
+      }
+      await refreshBootstrap();
+      renderAll();
+    } catch (err) {
+      studio.preparing = false;
+      renderAll();
+      showError(err.message);
+    }
+  }
+
+  async function sendPreparedVideoToEmber() {
+    if (!state.activeInventionId || !studio.preparedAsset || state.videoWatching) return;
+    clearError();
+    const targetInvId = state.activeInventionId;
+    const assetId = studio.preparedAsset.id;
+    const noteEl = $("studio-watch-note");
+    const note = noteEl ? noteEl.value.trim() : "";
+
+    state.videoWatching = true;
+    renderInventionScreen();
+
+    try {
+      const res = await apiFetch(
+        `/api/inventions/${encodeURIComponent(targetInvId)}/video/${encodeURIComponent(assetId)}/watch`,
+        {
+          method: "POST",
+          body: JSON.stringify({ note, reasoning_effort: "low" }),
+        }
+      );
+      state.videoWatching = false;
+      if (noteEl) noteEl.value = "";
+      if (state.activeInventionId === targetInvId) {
+        studio.preparedAsset = null;
+        state.activeDetail = res.detail;
+      }
+      state.usage = res.usage;
+      await refreshBootstrap();
+      renderAll();
+    } catch (err) {
+      state.videoWatching = false;
+      try {
+        await refreshBootstrap();
+      } catch (_) {
+        // ignore secondary error
+      }
+      renderAll();
+      showError(err.message);
+    }
   }
 
   function renderChatPanel(detail, emberOk) {
     const thread = $("chat-thread");
     const messages = detail.messages || [];
 
-    if (messages.length === 0) {
+    if (messages.length === 0 && !state.chatSending && !state.videoWatching) {
       thread.innerHTML = `
         <div class="chat-empty">
           <strong>Conversation scoped to "${escapeHtml(detail.invention.name)}"</strong>
@@ -340,31 +1429,161 @@
         </div>
       `;
     } else {
-      thread.innerHTML = messages
-        .map((m) => {
-          if (m.role === "recall") {
-            const q = (m.metadata && m.metadata.query) || "memory lookup";
-            return `
-              <div class="recall-beat">
-                <strong>Recall Pause · ${escapeHtml(q)}</strong>
-                <div>${escapeHtml(m.content)}</div>
-              </div>
-            `;
-          }
-          const who = m.role === "inventor" ? "You" : m.role === "ember" ? "Muse Ember" : m.role;
+      const rendered = messages.map((m) => {
+        if (m.role === "recall") {
+          const meta = m.metadata || {};
+          const q = meta.query || "memory lookup";
+          const scope = meta.scope || "all_invention";
+          const roundNum = meta.round ? `#${meta.round}` : "";
+          const modeLabel = meta.retrieval_mode === "hybrid" ? "hybrid vec+FTS5" : "FTS5 lexical";
+          const encBadge = meta.encrypted_content_replayed
+            ? `<span class="recall-tag">encrypted_content replayed</span>`
+            : "";
+          const hitBadge = meta.is_miss
+            ? `<span class="recall-tag miss">NO_RECORD_IN_INVENTION</span>`
+            : `<span class="recall-tag hit">${Number(meta.hit_count || 1)} hit${Number(meta.hit_count || 1) === 1 ? "" : "s"}</span>`;
           return `
-            <div class="chat-msg ${escapeHtml(m.role)}">
-              <span class="chat-msg-meta">${escapeHtml(who)}</span>
-              <div class="chat-bubble">${escapeHtml(m.content)}</div>
+            <div class="recall-beat ${meta.is_miss ? "is-miss" : ""}">
+              <div class="recall-beat-head">
+                <strong>Recall Pause ${escapeHtml(roundNum)} · <code>recall_invention("${escapeHtml(q)}", "${escapeHtml(scope)}")</code></strong>
+                <div class="recall-tags">${hitBadge}<span class="recall-tag">${escapeHtml(modeLabel)}</span>${encBadge}</div>
+              </div>
+              <div class="recall-beat-body">${escapeHtml(m.content)}</div>
             </div>
           `;
-        })
-        .join("");
+        }
+
+        if (m.role === "video") {
+          const vMeta = m.metadata || {};
+          const assetId = vMeta.asset_id || "";
+          const partIdx = vMeta.part_index || 1;
+          const partCnt = vMeta.part_count || 1;
+          const streamSrc = assetId
+            ? `/api/inventions/${encodeURIComponent(detail.invention.id)}/video/${encodeURIComponent(assetId)}/stream?part=${partIdx}`
+            : "";
+          const vPills = [];
+          if (partCnt > 1) {
+            vPills.push(`<span class="turn-pill accent">Part ${partIdx} of ${partCnt}</span>`);
+          }
+          if (vMeta.duration_sec != null) {
+            vPills.push(`<span class="turn-pill">${escapeHtml(vMeta.duration_sec)}s MP4</span>`);
+          }
+          if (vMeta.trimmed_sec) {
+            vPills.push(`<span class="turn-pill">-${escapeHtml(vMeta.trimmed_sec)}s trimmed</span>`);
+          }
+          if (vMeta.input_tokens != null) {
+            vPills.push(`<span class="turn-pill">${Number(vMeta.input_tokens).toLocaleString()} in tokens</span>`);
+          }
+          const authorLabel =
+            partCnt > 1
+              ? `You · Idea Walkthrough Video (Part ${partIdx} of ${partCnt})`
+              : "You · Idea Walkthrough Video";
+          return `
+            <div class="chat-msg video">
+              <span class="chat-msg-meta">${escapeHtml(authorLabel)}</span>
+              <div class="chat-video-card">
+                ${streamSrc ? `<video controls preload="metadata" src="${escapeHtml(streamSrc)}"></video>` : ""}
+                <div class="chat-video-caption">${escapeHtml(m.content)}</div>
+                ${vPills.length ? `<div class="turn-pills-row">${vPills.join("")}</div>` : ""}
+              </div>
+            </div>
+          `;
+        }
+
+        const who =
+          m.role === "inventor"
+            ? "You"
+            : m.role === "ember"
+            ? "Muse Ember"
+            : m.role === "system"
+            ? "Invention Memory · Guardrail Sync"
+            : m.role;
+        let metaFooter = "";
+        if (m.role === "ember" && m.metadata) {
+          const lock = m.metadata.concept_lock || {};
+          const u = m.metadata.usage || {};
+          const propCount = Number(m.metadata.proposals_count || 0);
+          const retiredCount = Number(m.metadata.retired_previous_video_proposals || 0);
+          const pills = [];
+          if (m.metadata.video_asset_id) {
+            pills.push(`<span class="turn-pill accent">Watched MP4</span>`);
+          }
+          if (propCount > 0) {
+            pills.push(`<span class="turn-pill accent">+${propCount} Spec proposal${propCount === 1 ? "" : "s"}</span>`);
+          }
+          if (retiredCount > 0) {
+            pills.push(`<span class="turn-pill">Retired ${retiredCount} prior pending video proposal${retiredCount === 1 ? "" : "s"}</span>`);
+          }
+          if (u.input_tokens != null) {
+            const cachedNote = u.cached_tokens ? ` (${Number(u.cached_tokens).toLocaleString()} cached)` : "";
+            const costNote = u.cost_usd != null ? ` · $${Number(u.cost_usd).toFixed(5)}` : "";
+            pills.push(
+              `<span class="turn-pill">${Number(u.input_tokens).toLocaleString()} in${escapeHtml(cachedNote)} · ${Number(u.output_tokens || 0).toLocaleString()} out${escapeHtml(costNote)}</span>`
+            );
+          }
+          const lockLine = lock.governing_distinction
+            ? `<div class="concept-lock-line"><strong>Concept lock:</strong> ${escapeHtml(lock.governing_distinction)}${
+                lock.neighbor_resisted ? ` <em>(resisted: ${escapeHtml(lock.neighbor_resisted)})</em>` : ""
+              }</div>`
+            : "";
+          if (lockLine || pills.length > 0) {
+            metaFooter = `<div class="ember-turn-foot">${lockLine}${pills.length ? `<div class="turn-pills-row">${pills.join("")}</div>` : ""}</div>`;
+          }
+        }
+
+        return `
+          <div class="chat-msg ${escapeHtml(m.role)}">
+            <span class="chat-msg-meta">${escapeHtml(who)}</span>
+            <div class="chat-bubble">${escapeHtml(m.content)}</div>
+            ${metaFooter}
+          </div>
+        `;
+      });
+
+      if (state.chatSending) {
+        if (state.pendingUserMessage) {
+          rendered.push(`
+            <div class="chat-msg inventor">
+              <span class="chat-msg-meta">You</span>
+              <div class="chat-bubble">${escapeHtml(state.pendingUserMessage)}</div>
+            </div>
+          `);
+        }
+        rendered.push(`
+          <div class="chat-thinking" role="status">
+            <strong>Muse Ember reasoning on <code>POST /v1/responses</code>…</strong>
+            <span>Anchored to Spec v${escapeHtml(detail.invention.spec_version)} · <code>recall_invention</code> active</span>
+          </div>
+        `);
+      }
+
+      if (state.videoWatching) {
+        rendered.push(`
+          <div class="chat-thinking" role="status">
+            <strong>Muse Ember watching compact MP4 on <code>POST /v1/responses</code>…</strong>
+            <span>Reading visual views + spoken audio together at low reasoning effort · Staging inline Spec proposals</span>
+          </div>
+        `);
+      }
+
+      thread.innerHTML = rendered.join("");
       thread.scrollTop = thread.scrollHeight;
     }
 
-    $("chat-composer-status").textContent = emberOk
-      ? "Live muse-ember-1.0 · Cache-safe Confirmed Spec prefix"
+    const sendBtn = $("chat-send-btn");
+    const chatInput = $("chat-input");
+    if (sendBtn) {
+      sendBtn.disabled = state.chatSending;
+      sendBtn.textContent = state.chatSending ? "Ember Reasoning…" : "Send to Ember →";
+    }
+    if (chatInput) {
+      chatInput.disabled = state.chatSending;
+    }
+
+    $("chat-composer-status").textContent = state.chatSending
+      ? "Running muse-ember-1.0 with include: [\"reasoning.encrypted_content\"]…"
+      : emberOk
+      ? "Live muse-ember-1.0 · Cache-safe Confirmed Spec prefix · Ctrl+Enter to send"
       : "MODEL_API_KEY missing — live calls refused until configured in .env";
   }
 
@@ -382,14 +1601,13 @@
           : entries
               .map((entry) => {
                 if (state.editingEntryId === entry.id) {
+                  const reasonPlaceholder = meta.needsReason
+                    ? "Why was this ruled out?"
+                    : "Optional causal why / engineering rationale…";
                   return `
                     <form class="spec-inline-form" data-save-edit="${escapeHtml(entry.id)}">
                       <textarea name="text" rows="3" required>${escapeHtml(entry.text)}</textarea>
-                      ${
-                        meta.needsReason || entry.reason
-                          ? `<input type="text" name="reason" placeholder="Reason / why…" value="${escapeHtml(entry.reason || "")}">`
-                          : ""
-                      }
+                      <input type="text" name="reason" placeholder="${escapeHtml(reasonPlaceholder)}" value="${escapeHtml(entry.reason || "")}" ${meta.needsReason ? "required" : ""}>
                       <div class="spec-inline-btns">
                         <button type="button" class="btn btn-secondary btn-sm" data-cancel-edit>Cancel</button>
                         <button type="submit" class="btn btn-primary btn-sm">Save Confirmed</button>
@@ -448,11 +1666,9 @@
         ? `
           <form class="spec-inline-form" data-submit-add="${escapeHtml(meta.key)}">
             <textarea name="text" rows="2" required placeholder="${escapeHtml(meta.addPlaceholder)}"></textarea>
-            ${
-              meta.needsReason
-                ? `<input type="text" name="reason" placeholder="Why was this ruled out?" required>`
-                : ""
-            }
+            <input type="text" name="reason" placeholder="${
+              meta.needsReason ? "Why was this ruled out? (required)" : "Optional causal rationale / why this holds…"
+            }" ${meta.needsReason ? "required" : ""}>
             <div class="spec-inline-btns">
               <button type="button" class="btn btn-secondary btn-sm" data-cancel-add>Cancel</button>
               <button type="submit" class="btn btn-primary btn-sm">Add</button>
@@ -475,117 +1691,714 @@
     }).join("");
   }
 
-  function renderVerdictView(detail, emberOk, usptoOk) {
-    $("verdict-uspto-pill").textContent = usptoOk
-      ? "USPTO Open Data key ready"
-      : "USPTO_API_KEY missing";
+  function _verdictLabelBadge(label) {
+    const low = String(label || "").toLowerCase();
+    if (low.includes("worth pursuing")) {
+      return `<span class="badge badge-confirmed">${escapeHtml(label)}</span>`;
+    }
+    if (low.includes("rethink")) {
+      return `<span class="badge badge-danger">${escapeHtml(label)}</span>`;
+    }
+    return `<span class="badge badge-prelim">${escapeHtml(label || "Proceed with caution")}</span>`;
+  }
 
+  function _closenessBadge(val) {
+    const map = {
+      clear_separation: ["Clear Separation", "badge-confirmed"],
+      distant: ["Distant", "badge-confirmed"],
+      moderate_overlap: ["Moderate Overlap", "badge-prelim"],
+      neighbor: ["Neighbor", "badge-prelim"],
+      high_overlap: ["High Overlap", "badge-danger"],
+      close: ["Close Prior Art", "badge-danger"],
+      unknown: ["Unknown", "badge-rejected"],
+    };
+    const [txt, cls] = map[val] || [val || "Unknown", "badge-rejected"];
+    return `<span class="badge ${cls}">${escapeHtml(txt)}</span>`;
+  }
+
+  function _marketTagBadge(tag) {
+    const map = {
+      meaningful_need: ["Meaningful Need Gap", "badge-confirmed"],
+      mixed_gap: ["Narrow / Mixed Gap", "badge-prelim"],
+      bloat_risk: ["Market Bloat Risk", "badge-danger"],
+      unknown_thin_data: ["Thin / Unknown Data", "badge-rejected"],
+    };
+    const [txt, cls] = map[tag] || ["Not Checked Yet", "badge-rejected"];
+    return `<span class="badge ${cls}">${escapeHtml(txt)}</span>`;
+  }
+
+  function _overlapKindBadge(kind) {
+    const map = {
+      direct_functional_overlap: ["Direct Functional Overlap", "badge-danger"],
+      partial_workaround: ["Partial Workaround", "badge-prelim"],
+      superficial_lookalike: ["Superficial Lookalike", "badge-confirmed"],
+    };
+    const [txt, cls] = map[kind] || ["Neighbor Product", "badge-rejected"];
+    return `<span class="badge ${cls}">${escapeHtml(txt)}</span>`;
+  }
+
+  function _difficultyBadge(level) {
+    const map = {
+      low: ["Low Build Difficulty", "badge-confirmed"],
+      moderate: ["Moderate Build Difficulty", "badge-prelim"],
+      high: ["High Build Difficulty", "badge-danger"],
+      extreme: ["Extreme Build Difficulty", "badge-danger"],
+      unknown: ["Difficulty Unknown", "badge-rejected"],
+    };
+    const [txt, cls] = map[level] || ["Unknown", "badge-rejected"];
+    return `<span class="badge ${cls}">${escapeHtml(txt)}</span>`;
+  }
+
+  function _fitBadge(fit) {
+    const map = {
+      strong_fit: ["Strong Fit", "badge-confirmed"],
+      viable_with_caveats: ["Viable w/ Caveats", "badge-prelim"],
+      poor_fit: ["Poor Fit", "badge-rejected"],
+    };
+    const [txt, cls] = map[fit] || [fit || "Route", "badge-rejected"];
+    return `<span class="badge ${cls}">${escapeHtml(txt)}</span>`;
+  }
+
+  function _demandBadge(sig) {
+    const map = {
+      strong_directional: ["Strong Directional Signal", "badge-confirmed"],
+      moderate_directional: ["Moderate Directional Signal", "badge-prelim"],
+      thin_or_unknown: ["Thin / Unknown Signal", "badge-rejected"],
+    };
+    const [txt, cls] = map[sig] || ["Thin / Unknown", "badge-rejected"];
+    return `<span class="badge ${cls}">${escapeHtml(txt)}</span>`;
+  }
+
+  function _renderConceptLockFoot(payload) {
+    if (!payload) return "";
+    const lock = payload.concept_lock || {};
+    const recalls = Array.isArray(payload.recalls) ? payload.recalls : [];
+    const usage = payload.usage || {};
+    const chips = [];
+
+    if (lock.governing_distinction) {
+      chips.push(
+        `<span><strong>Anchored:</strong> ${escapeHtml(lock.governing_distinction)}${
+          lock.neighbor_resisted ? ` <em>(resisted: ${escapeHtml(lock.neighbor_resisted)})</em>` : ""
+        }</span>`
+      );
+    }
+    if (recalls.length > 0) {
+      chips.push(`<span class="turn-pill accent">${recalls.length} recall_invention check${recalls.length === 1 ? "" : "s"}</span>`);
+    }
+    if (usage.input_tokens != null && usage.input_tokens > 0) {
+      const cachedNote = usage.cached_tokens ? ` (${Number(usage.cached_tokens).toLocaleString()} cached)` : "";
+      const costNote = usage.cost_usd != null ? ` · $${Number(usage.cost_usd).toFixed(5)}` : "";
+      chips.push(
+        `<span class="turn-pill">${Number(usage.input_tokens).toLocaleString()} in${escapeHtml(cachedNote)} · ${Number(usage.output_tokens || 0).toLocaleString()} out${escapeHtml(costNote)}</span>`
+      );
+    }
+    if (!chips.length) return "";
+    return `<div class="verdict-foot-telemetry">${chips.join("")}</div>`;
+  }
+
+  function renderVerdictView(detail, emberOk, patentOk) {
+    const inv = detail.invention;
+    const pill = $("verdict-patent-pill");
+    const pUsage = detail.patent_usage || {};
+    const invUsed = pUsage.invention_searches || 0;
+    const invMax = pUsage.max_per_invention || 3;
+    const invLimit = Boolean(pUsage.invention_limit_reached);
+    if (pill) {
+      pill.textContent = patentOk
+        ? invLimit
+          ? `Google Patents (${invUsed}/${invMax} max reached)`
+          : `Google Patents (${invUsed}/${invMax} used)`
+        : "SERPAPI_API_KEY missing";
+      pill.classList.toggle("warn", invLimit || !patentOk);
+    }
+
+    const isRunningHere = state.verdictRunning && state.verdictInventionId === inv.id;
+    const activeStep = isRunningHere ? state.verdictRunningStep : null;
+
+    const runBtn = $("run-verdict-btn");
+    const prelimBtn = $("run-prelim-btn");
     const ass = detail.latest_assessment;
     const reports = detail.verdict_reports || {};
     const comparisons = detail.comparisons || { patent: [], product: [] };
 
-    // 1. Overall Verdict & Score card
+    if (runBtn) {
+      runBtn.disabled = state.verdictRunning || state.listRunnerActive;
+      if (isRunningHere && activeStep) {
+        const sMeta = VERDICT_STEPS_META.find((s) => s.key === activeStep);
+        runBtn.textContent = sMeta
+          ? `Running ${sMeta.num}/5 · ${sMeta.short}…`
+          : "Running Viability Investigation…";
+      } else {
+        runBtn.textContent = ass ? "↻ Refresh Viability Investigation" : "Run Viability Investigation";
+      }
+    }
+    if (prelimBtn) {
+      prelimBtn.disabled = state.verdictRunning || state.listRunnerActive;
+    }
+
+    // Stale Spec warning banner
+    const staleBanner = $("verdict-stale-banner");
+    if (staleBanner) {
+      if (ass && Number(inv.spec_version) > Number(ass.spec_version || 1) && !isRunningHere) {
+        $("verdict-stale-text").textContent = `Confirmed Spec is now v${inv.spec_version} (last scored on Spec v${ass.spec_version}). Refresh the investigation or individual cards below to recalculate.`;
+        staleBanner.classList.remove("hidden");
+      } else {
+        staleBanner.classList.add("hidden");
+      }
+    }
+
+    // 5-Step Progress Bar
+    const stepperEl = $("verdict-stepper");
+    if (stepperEl) {
+      stepperEl.innerHTML = VERDICT_STEPS_META.map((sm) => {
+        let cls = "";
+        let suffix = "";
+        if (activeStep === sm.key) {
+          cls = "running";
+          suffix = " · Running…";
+        } else if (sm.key === "score") {
+          if (ass) {
+            cls = "done";
+            suffix = ass.potential_score != null ? ` · ${Math.round(ass.potential_score)}/100` : " · Done";
+          }
+        } else {
+          const rep = reports[sm.key];
+          if (rep && rep.status === "succeeded") {
+            cls = "done";
+            suffix = " · ✓";
+          } else if (rep && rep.status === "failed") {
+            cls = "warn";
+            suffix = " · Skipped";
+          }
+        }
+        return `
+          <div class="v-step-pill ${cls}">
+            <span class="v-step-num">${sm.num}</span>
+            <span>${escapeHtml(sm.label)}${escapeHtml(suffix)}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    // --- CARD 1: Overall Verdict & Challenged Potential Score ---
+    const assMeta = (ass && ass.criteria && ass.criteria._meta) || {};
+    const confPct = ass ? Math.round(Number(ass.confidence || 0) * 100) : 0;
+    const confBand = assMeta.confidence_band
+      ? String(assMeta.confidence_band).toUpperCase()
+      : confPct >= 75
+      ? "HIGH"
+      : confPct >= 40
+      ? "MEDIUM"
+      : "LOW";
+
+    let deltaBadgeHtml = "";
+    if (ass && ass.previous_score != null && ass.potential_score != null) {
+      const diff = Math.round((Number(ass.potential_score) - Number(ass.previous_score)) * 10) / 10;
+      const arrow = diff > 0 ? "▲ +" : diff < 0 ? "▼ " : "● ";
+      const movedTxt = ass.moved_criterion ? ` · ${ass.moved_criterion}` : "";
+      deltaBadgeHtml = `<span class="turn-pill accent">${escapeHtml(`${arrow}${diff} from ${Math.round(ass.previous_score)}${movedTxt}`)}</span>`;
+    }
+
     const criteriaCells = CRITERIA_META.map((c) => {
       const cData = ass && ass.criteria && ass.criteria[c.key];
-      const ratingVal = cData && cData.score != null ? `${cData.score} / 10` : "Unknown";
+      const hasNum = cData && typeof cData.score === "number";
+      const ratingVal = hasNum ? `${cData.score} / 10` : "Unknown (blank)";
+      const ptsNote =
+        hasNum && cData.points != null
+          ? `${Number(cData.points).toFixed(1)} / ${c.weight} pts`
+          : `Max weight: ${c.weight} pts`;
+
+      let challengeChip = "";
+      if (cData && typeof cData.pass1_score === "number" && hasNum && cData.pass1_score !== cData.score) {
+        challengeChip = `<span class="criterion-challenge-chip">Pass 1: ${cData.pass1_score} → Challenged: ${cData.score}</span>`;
+      } else if (cData && typeof cData.pass1_score === "number" && !hasNum) {
+        challengeChip = `<span class="criterion-challenge-chip">Pass 1: ${cData.pass1_score} → Cleared</span>`;
+      }
+
+      const isDisputing = state.disputingCriterionKey === c.key;
+      const disputeFormHtml = isDisputing
+        ? `
+          <form class="criterion-dispute-form" data-submit-dispute="${escapeHtml(c.key)}">
+            <textarea name="note" rows="2" required placeholder="State what Ember missed or substituted on '${escapeHtml(c.label)}' (writes an active drift_correction guardrail at 0 tokens)…"></textarea>
+            <div class="spec-inline-btns">
+              <button type="button" class="btn btn-secondary btn-sm" data-cancel-dispute>Cancel</button>
+              <button type="submit" class="btn btn-secondary btn-sm" data-dispute-mode="save">Save Guardrail (0 tok)</button>
+              <button type="submit" class="btn btn-primary btn-sm" data-dispute-mode="rescore" ${!emberOk || state.verdictRunning ? "disabled" : ""}>Save &amp; Re-score →</button>
+            </div>
+          </form>
+        `
+        : "";
+
+      const discussPrompt = hasNum
+        ? `Regarding criterion '${c.label}' (scored ${cData.score}/10): `
+        : `Regarding criterion '${c.label}' (currently unscored): `;
+
       return `
-        <div class="criterion-box">
+        <div class="criterion-box ${hasNum ? "" : "unscored"}">
           <div class="criterion-top">
             <span>${escapeHtml(c.label)}</span>
             <span class="criterion-score">${escapeHtml(ratingVal)}</span>
           </div>
-          <span class="criterion-weight">Max weight: ${c.weight} pts</span>
-          ${cData && cData.rationale ? `<p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-secondary)">${escapeHtml(cData.rationale)}</p>` : ""}
-          <div style="margin-top:4px">
-            <button type="button" class="btn-ghost" data-discuss-topic="Criterion '${escapeHtml(c.label)}': ">Dispute / Discuss in Chat →</button>
+          <div class="criterion-meta-line">
+            <span>${escapeHtml(ptsNote)}</span>
+            ${challengeChip}
           </div>
+          ${cData && cData.rationale ? `<p class="criterion-rationale">${escapeHtml(cData.rationale)}</p>` : ""}
+          ${cData && cData.challenge_note ? `<p class="criterion-challenge-note">Challenge Pass: ${escapeHtml(cData.challenge_note)}</p>` : ""}
+          <div class="criterion-actions">
+            <button type="button" class="btn-ghost" data-open-dispute="${escapeHtml(c.key)}">⚑ Dispute Score</button>
+            <button type="button" class="btn-ghost" data-discuss-topic="${escapeHtml(discussPrompt)}">Discuss in Chat →</button>
+          </div>
+          ${disputeFormHtml}
         </div>
       `;
     }).join("");
 
     const overallBody = ass
       ? `
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:12px">
-          <div><strong>Takeaway:</strong> ${escapeHtml(ass.verdict_label || "Preliminary")}</div>
-          <div><strong>Strongest advantage:</strong> ${escapeHtml(ass.strongest_attribute || "—")}</div>
-          <div><strong>Biggest risk / trouble:</strong> ${escapeHtml(ass.biggest_risk || "—")}</div>
-          <div><strong>Critical unknown:</strong> ${escapeHtml(ass.critical_unknown || "—")}</div>
-          <div><strong>Best next step:</strong> ${escapeHtml(ass.next_action || "—")}</div>
+        <div class="verdict-hero">
+          <div class="verdict-score-dial ${ass.is_preliminary ? "prelim" : ""}">
+            <div class="verdict-score-big">${ass.potential_score != null ? Math.round(ass.potential_score) : "—"}</div>
+            <div class="verdict-score-sub">${confPct}% CONFIDENCE (${escapeHtml(confBand)})</div>
+          </div>
+          <div class="verdict-hero-copy">
+            <div class="verdict-badges-row">
+              ${_verdictLabelBadge(ass.verdict_label)}
+              ${
+                ass.is_preliminary
+                  ? `<span class="badge badge-prelim">Preliminary (&lt;75% Evidence)</span>`
+                  : `<span class="badge badge-confirmed">Comparable High-Confidence Score</span>`
+              }
+              <span class="turn-pill">Spec v${escapeHtml(ass.spec_version)}</span>
+              ${deltaBadgeHtml}
+            </div>
+            ${
+              assMeta.pursuit_summary
+                ? `<p class="verdict-summary-prose">${escapeHtml(assMeta.pursuit_summary)}</p>`
+                : ""
+            }
+            ${
+              assMeta.audit_summary
+                ? `<div class="verdict-audit-note"><strong>Skeptical Challenge Pass:</strong> ${escapeHtml(assMeta.audit_summary)}</div>`
+                : ""
+            }
+          </div>
+        </div>
+
+        <div class="verdict-pillars-grid">
+          <div class="verdict-pillar">
+            <span class="verdict-pillar-label">Strongest Advantage</span>
+            <p>${escapeHtml(ass.strongest_attribute || "—")}</p>
+          </div>
+          <div class="verdict-pillar">
+            <span class="verdict-pillar-label">Biggest Risk / Dealbreaker</span>
+            <p>${escapeHtml(ass.biggest_risk || "—")}</p>
+          </div>
+          <div class="verdict-pillar">
+            <span class="verdict-pillar-label">Critical Unknown</span>
+            <p>${escapeHtml(ass.critical_unknown || "—")}</p>
+          </div>
+          <div class="verdict-pillar">
+            <span class="verdict-pillar-label">Best Next Action</span>
+            <p>${escapeHtml(ass.next_action || "—")}</p>
+          </div>
         </div>
       `
       : `<p class="verdict-empty-note">${
           emberOk
-            ? "No viability assessment has run yet for this invention. Lock your Spec in Define & Show, then click Run Viability Investigation."
+            ? "No viability assessment has run yet for this invention. Lock your Spec in Define & Show, then click Run Viability Investigation above."
             : "Configure MODEL_API_KEY in .env to run the two-pass Challenged Viability Assessment."
         }</p>`;
 
-    const renderSectionBody = (secKey, fallbackMsg) => {
-      const rep = reports[secKey];
-      if (!rep || !rep.summary_text) {
-        return `<p class="verdict-empty-note">${escapeHtml(fallbackMsg)}</p>`;
-      }
-      return `<div style="white-space:pre-wrap;font-size:14.2px">${escapeHtml(rep.summary_text)}</div>`;
-    };
+    // --- CARD 2: Real Need vs. Market Bloat ---
+    const mktRep = reports.market_bloat;
+    const mktPayload = (mktRep && mktRep.payload) || {};
+    const productCards = comparisons.product || [];
 
-    const patentsNote = !usptoOk
-      ? "USPTO_API_KEY is missing in .env — patent portal search explains its state and will not guess patents from memory."
-      : `Not checked yet (${comparisons.patent.length} stored USPTO applications).`;
+    const productShelfHtml =
+      productCards.length > 0
+        ? `
+          <div class="evidence-shelf">
+            ${productCards
+              .map((pc) => {
+                const ev = pc.evidence || {};
+                const url = ev.url || pc.external_id_or_url || "";
+                const isInventor = ev.source === "inventor";
+                const priceTxt = ev.price_signal && ev.price_signal !== "unknown" ? ev.price_signal : "Price unknown";
+                const revTxt = ev.review_signal && ev.review_signal !== "unknown" ? ev.review_signal : "Reviews unknown";
+                return `
+                  <article class="evidence-card">
+                    <div class="evidence-card-top">
+                      <div>
+                        <div class="evidence-title">${escapeHtml(pc.title || url)}</div>
+                        <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">
+                          ${_overlapKindBadge(ev.overlap_kind)}
+                          <span class="turn-pill">${isInventor ? "Inventor URL" : "Verified web_search"}</span>
+                        </div>
+                      </div>
+                      <button type="button" class="btn-ghost" data-remove-competitor="${escapeHtml(pc.id)}" title="Remove competitor URL">✕ Remove</button>
+                    </div>
+                    ${
+                      url
+                        ? `<a class="evidence-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)} ↗</a>`
+                        : ""
+                    }
+                    <div style="font-size:12px;color:var(--ink-muted)"><strong>Price:</strong> ${escapeHtml(priceTxt)} · <strong>Activity:</strong> ${escapeHtml(revTxt)}</div>
+                    ${pc.shared_function ? `<div><strong>Shared job:</strong> ${escapeHtml(pc.shared_function)}</div>` : ""}
+                    ${
+                      pc.how_invention_differs
+                        ? `<div class="evidence-fork"><strong>How your invention differs:</strong> ${escapeHtml(pc.how_invention_differs)}</div>`
+                        : ""
+                    }
+                  </article>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : `<p class="verdict-empty-note" style="margin-top:10px">Zero verified competitor product URLs stored yet. Unsourced model recollections are strictly discarded.</p>`;
+
+    const mktBodyHtml =
+      mktRep && mktRep.summary_text
+        ? `
+          <div class="verdict-prose-group">
+            <div class="verdict-badges-row">
+              ${_marketTagBadge(mktPayload.verdict_tag)}
+              ${
+                mktPayload.web_search_calls != null
+                  ? `<span class="turn-pill">${Number(mktPayload.web_search_calls)} Ember web_search call${Number(mktPayload.web_search_calls) === 1 ? "" : "s"}</span>`
+                  : ""
+              }
+              <span class="turn-pill">${productCards.length} verified URL${productCards.length === 1 ? "" : "s"}</span>
+              ${
+                mktPayload.discarded_unverified_count > 0
+                  ? `<span class="turn-pill">${Number(mktPayload.discarded_unverified_count)} unverified URL${Number(mktPayload.discarded_unverified_count) === 1 ? "" : "s"} discarded</span>`
+                  : ""
+              }
+            </div>
+            ${
+              mktPayload.headline_takeaway
+                ? `<p style="margin:2px 0 0;font-weight:700;font-size:15px">${escapeHtml(mktPayload.headline_takeaway)}</p>`
+                : ""
+            }
+            ${
+              mktPayload.bloat_vs_need_verdict
+                ? `<div class="verdict-subblock"><h4>Bloat vs. Meaningful Need Verdict</h4><p>${escapeHtml(mktPayload.bloat_vs_need_verdict)}</p></div>`
+                : `<div class="verdict-subblock"><p>${escapeHtml(mktRep.summary_text)}</p></div>`
+            }
+            ${
+              mktPayload.functional_overlap_analysis
+                ? `<div class="verdict-subblock"><h4>Functional Overlap vs. Superficial Lookalikes</h4><p>${escapeHtml(mktPayload.functional_overlap_analysis)}</p></div>`
+                : ""
+            }
+          </div>
+          ${productShelfHtml}
+          ${_renderConceptLockFoot(mktPayload)}
+        `
+        : `
+          <p class="verdict-empty-note">Not checked yet. Add known competitor URLs below or run the Viability Investigation so Ember searches the live web.</p>
+          ${productCards.length > 0 ? productShelfHtml : ""}
+        `;
+
+    // --- CARD 3: Patent Closeness (Google Patents via SerpApi) ---
+    const patRep = reports.patents;
+    const patPayload = (patRep && patRep.payload) || {};
+    const patentCards = comparisons.patent || [];
+
+    const patentShelfHtml =
+      patentCards.length > 0
+        ? `
+          <div class="evidence-shelf">
+            ${patentCards
+              .map((pt) => {
+                const ev = pt.evidence || {};
+                const pubNum = ev.external_id || pt.external_id_or_url || "Patent Record";
+                const gUrl =
+                  ev.url ||
+                  (pubNum && !String(pubNum).startsWith("http")
+                    ? `https://patents.google.com/patent/${encodeURIComponent(pubNum)}/en`
+                    : "");
+                const dateBits = [
+                  ev.publication_date ? `Published ${ev.publication_date}` : "",
+                  ev.filing_date ? `Filed ${ev.filing_date}` : "",
+                  ev.assignee ? ev.assignee : "",
+                ].filter(Boolean);
+                return `
+                  <article class="evidence-card">
+                    <div class="evidence-card-top">
+                      <div>
+                        <code>${escapeHtml(pubNum)}</code>
+                        <div class="evidence-title" style="margin-top:4px">${escapeHtml(pt.title || pubNum)}</div>
+                      </div>
+                      ${_closenessBadge(ev.closeness || "unknown")}
+                    </div>
+                    ${dateBits.length ? `<div style="font-size:11.8px;color:var(--ink-muted)">${escapeHtml(dateBits.join(" · "))}</div>` : ""}
+                    ${
+                      gUrl
+                        ? `<a class="evidence-link" href="${escapeHtml(gUrl)}" target="_blank" rel="noopener noreferrer">Open on Google Patents (${escapeHtml(pubNum)}) ↗</a>`
+                        : ""
+                    }
+                    ${pt.shared_function ? `<div><strong>Shared job:</strong> ${escapeHtml(pt.shared_function)}</div>` : ""}
+                    ${
+                      pt.how_invention_differs
+                        ? `<div class="evidence-fork"><strong>Mechanical fork:</strong> ${escapeHtml(pt.how_invention_differs)}</div>`
+                        : ""
+                    }
+                    ${
+                      ev.abstract
+                        ? `<div style="font-size:12px;color:var(--ink-muted)">${escapeHtml(String(ev.abstract).slice(0, 240))}${String(ev.abstract).length > 240 ? "…" : ""}</div>`
+                        : `<div style="font-size:12px;color:var(--amber)">No usable abstract snippet in record — treated as unknown.</div>`
+                    }
+                  </article>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : "";
+
+    const customPatentQueryHtml = state.showCustomPatentQuery
+      ? `
+        <form class="competitor-url-bar" id="custom-patent-query-form" style="grid-template-columns:1fr auto auto">
+          <input type="text" name="query" maxlength="240" required placeholder="Custom Google Patents keywords (e.g., float valve drum funnel automatic shutoff)…" value="${escapeHtml(state.customPatentQueryDraft || patPayload.query || "")}">
+          <button type="button" class="btn btn-secondary btn-sm" data-cancel-patent-query>Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" ${!emberOk || !patentOk || state.verdictRunning ? "disabled" : ""}>Search Google Patents →</button>
+        </form>
+      `
+      : "";
+
+    const patentsFallback = !patentOk
+      ? "SERPAPI_API_KEY is missing in .env — Google Patents search explains its state honestly and will never fabricate patent numbers from memory."
+      : invLimit && patentCards.length === 0
+      ? `Per-invention SerpApi limit reached (${invUsed}/${invMax} used). No prior patent records stored.`
+      : `Not checked yet (${invUsed}/${invMax} SerpApi searches used for this invention).`;
+
+    const patBodyHtml =
+      patRep && patRep.summary_text
+        ? `
+          <div class="verdict-prose-group">
+            <div class="verdict-badges-row">
+              ${_closenessBadge(patPayload.overall_closeness || "unknown")}
+              ${patPayload.query ? `<span class="turn-pill">Query: "${escapeHtml(patPayload.query)}"</span>` : ""}
+              ${patPayload.cached_search ? `<span class="turn-pill">Cached for Spec</span>` : ""}
+              <span class="turn-pill">${patentCards.length} patent record${patentCards.length === 1 ? "" : "s"}</span>
+            </div>
+            ${
+              patPayload.warning
+                ? `<div class="verdict-audit-note">${escapeHtml(patPayload.warning)}</div>`
+                : ""
+            }
+            <div class="verdict-subblock">
+              <h4>Prior-Art Closeness &amp; Mechanical Forks</h4>
+              <p>${escapeHtml(patRep.summary_text)}</p>
+            </div>
+          </div>
+          ${patentShelfHtml}
+          ${customPatentQueryHtml}
+          ${_renderConceptLockFoot(patPayload)}
+        `
+        : `
+          <p class="verdict-empty-note">${escapeHtml(patentsFallback)}</p>
+          ${patentShelfHtml}
+          ${customPatentQueryHtml}
+        `;
+
+    // --- CARD 4: Ease of Bringing to Market & Likely Troubles ---
+    const easeRep = reports.ease_and_troubles;
+    const easePayload = (easeRep && easeRep.payload) || {};
+    const marketPaths = Array.isArray(easePayload.realistic_paths_to_market) ? easePayload.realistic_paths_to_market : [];
+    const likelyTroubles = Array.isArray(easePayload.likely_troubles) ? easePayload.likely_troubles : [];
+
+    const easeBodyHtml =
+      easeRep && easeRep.summary_text
+        ? `
+          <div class="verdict-prose-group">
+            <div class="verdict-badges-row">
+              ${_difficultyBadge(easePayload.difficulty_level)}
+              <span class="turn-pill">${marketPaths.length} market route${marketPaths.length === 1 ? "" : "s"}</span>
+              <span class="turn-pill">${likelyTroubles.length} trouble spot${likelyTroubles.length === 1 ? "" : "s"}</span>
+            </div>
+            <div class="verdict-subblock">
+              <h4>Build &amp; Manufacturing Reality (Your Drawn Mechanism)</h4>
+              <p>${escapeHtml(easePayload.build_and_manufacturing || easeRep.summary_text)}</p>
+            </div>
+            ${
+              marketPaths.length > 0
+                ? `
+                  <div>
+                    <h4 style="margin:6px 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-secondary)">Realistic Paths to Market</h4>
+                    <div class="paths-list">
+                      ${marketPaths
+                        .map(
+                          (mp) => `
+                            <div class="path-item">
+                              <div class="evidence-card-top">
+                                <strong>${escapeHtml(mp.route || "Route")}</strong>
+                                ${_fitBadge(mp.fit_verdict)}
+                              </div>
+                              <p style="margin:0;color:var(--ink-secondary)">${escapeHtml(mp.rationale || "")}</p>
+                            </div>
+                          `
+                        )
+                        .join("")}
+                    </div>
+                  </div>
+                `
+                : ""
+            }
+            ${
+              likelyTroubles.length > 0
+                ? `
+                  <div>
+                    <h4 style="margin:6px 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-secondary)">Likely Troubles, Bottlenecks &amp; Unverified Risks</h4>
+                    <div class="troubles-list">
+                      ${likelyTroubles
+                        .map(
+                          (tr) => `
+                            <div class="trouble-item">
+                              <div class="evidence-card-top">
+                                <strong>${escapeHtml(tr.title || "Trouble spot")}</strong>
+                                <span class="turn-pill">${escapeHtml(String(tr.category || "risk").replace(/_/g, " "))}</span>
+                              </div>
+                              <p style="margin:0;color:var(--ink-secondary)">${escapeHtml(tr.detail || "")}</p>
+                              <div style="margin-top:auto;padding-top:4px">
+                                <button type="button" class="btn-ghost" data-discuss-topic="${escapeHtml(`Regarding likely trouble '${tr.title}': `)}">Address / Refine in Chat →</button>
+                              </div>
+                            </div>
+                          `
+                        )
+                        .join("")}
+                    </div>
+                  </div>
+                `
+                : ""
+            }
+          </div>
+          ${_renderConceptLockFoot(easePayload)}
+        `
+        : `<p class="verdict-empty-note">Not checked yet — evaluates build tolerances, realistic commercialization paths, and engineering traps for your confirmed mechanism.</p>`;
+
+    // --- CARD 5: Who Actually Needs It & Demand Reality ---
+    const whoRep = reports.who_needs_it;
+    const whoPayload = (whoRep && whoRep.payload) || {};
+
+    const whoBodyHtml =
+      whoRep && whoRep.summary_text
+        ? `
+          <div class="verdict-prose-group">
+            <div class="verdict-badges-row">
+              ${_demandBadge(whoPayload.demand_signal_strength)}
+            </div>
+            ${
+              whoPayload.target_buyer_reality
+                ? `<div class="verdict-subblock"><h4>Who Truly Needs This Invention</h4><p>${escapeHtml(whoPayload.target_buyer_reality)}</p></div>`
+                : `<div class="verdict-subblock"><p>${escapeHtml(whoRep.summary_text)}</p></div>`
+            }
+            ${
+              whoPayload.adoption_friction
+                ? `<div class="verdict-subblock"><h4>Adoption Friction (Why Users Hesitate to Switch)</h4><p>${escapeHtml(whoPayload.adoption_friction)}</p></div>`
+                : ""
+            }
+            ${
+              whoPayload.directional_demand_signal
+                ? `<div class="verdict-subblock"><h4>Directional Demand Signal (Pricing &amp; Activity — Signal, Never a Census)</h4><p>${escapeHtml(whoPayload.directional_demand_signal)}</p></div>`
+                : ""
+            }
+          </div>
+          ${_renderConceptLockFoot(whoPayload)}
+        `
+        : `<p class="verdict-empty-note">Not checked yet — locks onto your spec's real user, adoption friction, and directional spend signals.</p>`;
+
+    const stepBtnDisabled = !emberOk || state.verdictRunning || state.listRunnerActive ? "disabled" : "";
 
     $("verdict-stack").innerHTML = `
-      <section class="verdict-card">
+      <section class="verdict-card ${activeStep === "score" ? "is-running" : ""}">
         <div class="verdict-card-head">
           <div>
             <h3>1. Overall Verdict &amp; Challenged Potential Score</h3>
-            <span class="panel-sub">Calculated in Python from challenged criteria · Unsupported criteria remain blank</span>
+            <span class="panel-sub">Two-pass <code>muse-ember-1.0</code> scoring + Skeptical Challenge Pass · Calculated deterministically in Python</span>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding the overall viability verdict: ">Discuss in Chat →</button>
+          <div class="verdict-head-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-run-step="score" ${stepBtnDisabled}>${
+              activeStep === "score" ? "Scoring &amp; Challenging…" : "↻ Re-score &amp; Challenge"
+            }</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding the overall viability verdict: ">Discuss in Chat →</button>
+          </div>
         </div>
         ${overallBody}
         <div class="criteria-grid">${criteriaCells}</div>
+        ${assMeta.concept_lock ? _renderConceptLockFoot(assMeta) : ""}
       </section>
 
-      <section class="verdict-card">
+      <section class="verdict-card ${activeStep === "market_bloat" ? "is-running" : ""}">
         <div class="verdict-card-head">
           <div>
             <h3>2. Real Need vs. Market Bloat</h3>
-            <span class="panel-sub">Are we solving a meaningful gap, or duplicating a cheap existing product? (Verified URLs required)</span>
+            <span class="panel-sub">Ember <code>web_search</code> + your URLs · Unsourced URLs discarded · Separates functional overlap from lookalikes</span>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding Real Need vs. Market Bloat: ">Challenge in Chat →</button>
+          <div class="verdict-head-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-run-step="market_bloat" ${stepBtnDisabled}>${
+              activeStep === "market_bloat" ? "Searching Web…" : "↻ Refresh Market Check"
+            }</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding Real Need vs. Market Bloat: ">Challenge in Chat →</button>
+          </div>
         </div>
-        ${renderSectionBody("market_bloat", `Not checked yet (${comparisons.product.length} verified competitor URLs stored).`)}
+        ${mktBodyHtml}
+        <form class="competitor-url-bar" data-add-competitor-form>
+          <input type="url" name="url" required placeholder="Add competitor product URL (https://…)">
+          <input type="text" name="title" maxlength="160" placeholder="Optional product name or note…">
+          <button type="submit" class="btn btn-secondary btn-sm" ${state.verdictRunning ? "disabled" : ""}>+ Add Competitor URL</button>
+        </form>
       </section>
 
-      <section class="verdict-card">
+      <section class="verdict-card ${activeStep === "patents" ? "is-running" : ""}">
         <div class="verdict-card-head">
           <div>
-            <h3>3. Patent Closeness (USPTO Open Data Portal)</h3>
-            <span class="panel-sub">Real applications from api.uspto.gov compared against your Confirmed Spec</span>
+            <h3>3. Patent Closeness (Google Patents / SerpApi)</h3>
+            <span class="panel-sub">Published patent records compared against your Confirmed Spec with public Google Patents links</span>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding USPTO patent closeness: ">Discuss in Chat →</button>
+          <div class="verdict-head-actions">
+            <button type="button" class="btn-ghost" data-toggle-patent-query>Custom Query</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-run-step="patents" ${stepBtnDisabled}>${
+              activeStep === "patents" ? "Checking Patents…" : "↻ Refresh Patents"
+            }</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding patent closeness: ">Discuss in Chat →</button>
+          </div>
         </div>
-        ${renderSectionBody("patents", patentsNote)}
+        ${patBodyHtml}
       </section>
 
-      <section class="verdict-card">
+      <section class="verdict-card ${activeStep === "ease_and_troubles" ? "is-running" : ""}">
         <div class="verdict-card-head">
           <div>
             <h3>4. Ease of Bringing to Market &amp; Likely Troubles</h3>
             <span class="panel-sub">Build difficulty of your drawn mechanism, realistic market routes, and concrete engineering/cost traps</span>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding manufacturing & likely troubles: ">Discuss in Chat →</button>
+          <div class="verdict-head-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-run-step="ease_and_troubles" ${stepBtnDisabled}>${
+              activeStep === "ease_and_troubles" ? "Evaluating Build…" : "↻ Refresh Build &amp; Troubles"
+            }</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding manufacturing & likely troubles: ">Discuss in Chat →</button>
+          </div>
         </div>
-        ${renderSectionBody("ease_and_troubles", "Not checked yet — runs after Patent Closeness and Market Bloat.")}
+        ${easeBodyHtml}
       </section>
 
-      <section class="verdict-card">
+      <section class="verdict-card ${activeStep === "who_needs_it" ? "is-running" : ""}">
         <div class="verdict-card-head">
           <div>
             <h3>5. Who Actually Needs It &amp; Demand Reality</h3>
             <span class="panel-sub">Target buyer locked to your spec, adoption friction, and directional demand signals</span>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding who actually needs this invention: ">Discuss in Chat →</button>
+          <div class="verdict-head-actions">
+            <button type="button" class="btn btn-secondary btn-sm" data-run-step="who_needs_it" ${stepBtnDisabled}>${
+              activeStep === "who_needs_it" ? "Evaluating Buyer…" : "↻ Refresh Buyer Check"
+            }</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding who actually needs this invention: ">Discuss in Chat →</button>
+          </div>
         </div>
-        ${renderSectionBody("who_needs_it", "Not checked yet — runs after market paths are established.")}
+        ${whoBodyHtml}
       </section>
     `;
   }
@@ -597,7 +2410,19 @@
     const ember = rt.ember || {};
     const ffmpeg = (rt.video && rt.video.ffmpeg) || {};
     const emb = rt.embeddings || {};
-    const uspto = rt.uspto || {};
+    const patent = rt.patent || {};
+    const pUsage = patent.usage || {};
+    const totalSearches = pUsage.total_searches != null ? pUsage.total_searches : 0;
+    const maxTotal = pUsage.max_total_searches || patent.max_searches_total || 3;
+    const totalLimit = Boolean(pUsage.total_limit_reached);
+    const patentDetail = patent.blocker
+      ? patent.blocker
+      : `SERPAPI_API_KEY configured · ${totalSearches} of ${maxTotal} contest searches used (${Math.max(0, maxTotal - totalSearches)} remaining · max ${patent.max_searches_per_invention || 3}/invention).`;
+    const patentBadge = !patent.api_key_configured
+      ? "Key Missing"
+      : totalLimit
+      ? "Limit Reached"
+      : `${totalSearches}/${maxTotal} Used`;
 
     const connRow = (title, detail, ok, badgeLabel) => `
       <div class="conn-row">
@@ -617,10 +2442,10 @@
         ember.api_key_configured ? "Connected" : "Key Missing"
       ),
       connRow(
-        "USPTO Open Data Portal (api.uspto.gov)",
-        uspto.blocker || "USPTO_API_KEY configured on server.",
-        Boolean(uspto.api_key_configured),
-        uspto.api_key_configured ? "Configured" : "Key Missing"
+        "Google Patents via SerpApi",
+        patentDetail,
+        Boolean(patent.api_key_configured && !totalLimit),
+        patentBadge
       ),
       connRow(
         "ffmpeg Media Cutter",
@@ -692,6 +2517,7 @@
 
   async function submitNewInvention(name, starterSentence) {
     clearError();
+    stopActiveRecordingCleanup(true);
     const detail = await apiFetch("/api/inventions", {
       method: "POST",
       body: JSON.stringify({ name, starter_sentence: starterSentence }),
@@ -699,6 +2525,7 @@
     await refreshBootstrap();
     state.activeInventionId = detail.invention.id;
     state.activeDetail = detail;
+    loadStudioForDetail(detail);
     navigateHash(`#/inventions/${detail.invention.id}/define`);
   }
 
@@ -922,6 +2749,334 @@
       renderInventionScreen();
     });
 
+    // Sketch Studio toolbar, view tabs, canvas pointer events, and recording/upload controls
+    $("walkthrough-studio").addEventListener("click", (e) => {
+      const viewBtn = e.target.closest("[data-sheet-view]");
+      if (viewBtn) {
+        const nextView = viewBtn.getAttribute("data-sheet-view");
+        if (nextView && studio.views[nextView]) {
+          studio.activeView = nextView;
+          studio.draftStroke = null;
+          studio.activeCallout = null;
+          if (state.activeDetail) {
+            const rt = state.runtime || {};
+            renderStudioControls(
+              state.activeDetail,
+              Boolean(rt.ember && rt.ember.api_key_configured),
+              Boolean(rt.video && rt.video.ffmpeg && rt.video.ffmpeg.available)
+            );
+          }
+          renderSketchCanvas();
+        }
+        return;
+      }
+
+      const partBtn = e.target.closest("[data-switch-part]");
+      if (partBtn) {
+        const nextPart = Number(partBtn.getAttribute("data-switch-part")) || 1;
+        studio.previewPartIndex = nextPart;
+        if (state.activeDetail) {
+          const rt = state.runtime || {};
+          renderStudioControls(
+            state.activeDetail,
+            Boolean(rt.ember && rt.ember.api_key_configured),
+            Boolean(rt.video && rt.video.ffmpeg && rt.video.ffmpeg.available)
+          );
+        }
+        return;
+      }
+
+      if (studio.recording || studio.preparing || state.videoWatching) return;
+
+      const toolBtn = e.target.closest("[data-draw-tool]");
+      if (toolBtn) {
+        studio.tool = toolBtn.getAttribute("data-draw-tool") || "pen";
+        renderInventionScreen();
+        return;
+      }
+
+      const colorBtn = e.target.closest("[data-draw-color]");
+      if (colorBtn) {
+        studio.color = colorBtn.getAttribute("data-draw-color") || "#151a18";
+        if (studio.tool === "eraser") studio.tool = "pen";
+        renderInventionScreen();
+        return;
+      }
+
+      const widthBtn = e.target.closest("[data-draw-width]");
+      if (widthBtn) {
+        studio.width = Number(widthBtn.getAttribute("data-draw-width")) || 4.5;
+        renderInventionScreen();
+      }
+    });
+
+    $("studio-undo-btn").addEventListener("click", () => {
+      performUndo(studio.activeView);
+    });
+
+    const redoBtn = $("studio-redo-btn");
+    if (redoBtn) {
+      redoBtn.addEventListener("click", () => {
+        performRedo(studio.activeView);
+      });
+    }
+
+    $("studio-clear-view-btn").addEventListener("click", () => {
+      if (studio.recording || studio.preparing) return;
+      const currentList = studio.views[studio.activeView] || [];
+      if (currentList.length > 0) {
+        pushUndoSnapshot(studio.activeView, JSON.stringify(currentList));
+        studio.views[studio.activeView] = [];
+        scheduleSketchSave(false);
+        renderInventionScreen();
+      }
+    });
+
+    $("studio-record-btn").addEventListener("click", async () => {
+      await startExplanationRecording();
+    });
+
+    $("studio-stop-btn").addEventListener("click", () => {
+      if (studio.mediaRecorder && studio.mediaRecorder.state !== "inactive") {
+        studio.recCancelled = false;
+        studio.mediaRecorder.stop();
+      }
+    });
+
+    $("studio-cancel-rec-btn").addEventListener("click", () => {
+      stopActiveRecordingCleanup(true);
+      renderInventionScreen();
+    });
+
+    $("studio-upload-input").addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      await prepareVideoBlob(file, file.name || "uploaded_video.mp4", "upload");
+    });
+
+    $("studio-send-ember-btn").addEventListener("click", async () => {
+      await sendPreparedVideoToEmber();
+    });
+
+    $("studio-rerecord-btn").addEventListener("click", () => {
+      if (studio.preparedAsset) {
+        studio.dismissedAssetId = studio.preparedAsset.id;
+        studio.preparedAsset = null;
+      }
+      renderInventionScreen();
+    });
+
+    const sketchCanvas = $("sketch-canvas");
+    if (sketchCanvas) {
+      const getCanvasPoint = (ev) => {
+        const rect = sketchCanvas.getBoundingClientRect();
+        const x = Math.round(((ev.clientX - rect.left) / Math.max(1, rect.width)) * sketchCanvas.width * 10) / 10;
+        const y = Math.round(((ev.clientY - rect.top) / Math.max(1, rect.height)) * sketchCanvas.height * 10) / 10;
+        return [
+          Math.max(0, Math.min(sketchCanvas.width, x)),
+          Math.max(0, Math.min(sketchCanvas.height, y)),
+        ];
+      };
+
+      sketchCanvas.addEventListener("pointerdown", (ev) => {
+        if (studio.preparing || state.videoWatching) return;
+        sketchCanvas.setPointerCapture(ev.pointerId);
+        const [x, y] = getCanvasPoint(ev);
+        studio.isPointerDown = true;
+        studio.pointerPos = [x, y];
+        studio.lastErasePos = [x, y];
+
+        if (studio.recording) {
+          studio.activeCallout = { view: studio.activeView, points: [[x, y]] };
+          renderSketchCanvas();
+          return;
+        }
+
+        studio.preDragSnapshot = JSON.stringify(studio.views[studio.activeView] || []);
+        studio.hasModifiedInDrag = false;
+
+        if (studio.tool === "eraser") {
+          const r = getEraserRadius();
+          if (eraseStrokesAt(studio.activeView, x, y, r)) {
+            studio.hasModifiedInDrag = true;
+            scheduleSketchSave(false);
+            renderInventionScreen();
+          } else {
+            renderSketchCanvas();
+          }
+          return;
+        }
+
+        if (studio.tool === "pen") {
+          studio.draftStroke = {
+            type: "pen",
+            color: studio.color,
+            width: studio.width,
+            points: [[x, y]],
+          };
+        } else {
+          studio.draftStroke = {
+            type: studio.tool,
+            color: studio.color,
+            width: studio.width,
+            x1: x,
+            y1: y,
+            x2: x,
+            y2: y,
+          };
+        }
+        renderSketchCanvas();
+      });
+
+      sketchCanvas.addEventListener("pointermove", (ev) => {
+        const [x, y] = getCanvasPoint(ev);
+        studio.pointerPos = [x, y];
+
+        if (studio.recording) {
+          if (studio.isPointerDown && studio.activeCallout) {
+            const pts = studio.activeCallout.points;
+            const prev = pts[pts.length - 1];
+            if (!prev || Math.hypot(x - prev[0], y - prev[1]) >= 2.5) {
+              pts.push([x, y]);
+            }
+          }
+          return;
+        }
+
+        if (studio.tool === "eraser") {
+          if (studio.isPointerDown) {
+            const r = getEraserRadius();
+            const prev = studio.lastErasePos || [x, y];
+            const dist = Math.hypot(x - prev[0], y - prev[1]);
+            const step = Math.max(4, r * 0.35);
+            const nSteps = Math.max(1, Math.ceil(dist / step));
+            let anyChange = false;
+            for (let i = 1; i <= nSteps; i += 1) {
+              const ix = prev[0] + (x - prev[0]) * (i / nSteps);
+              const iy = prev[1] + (y - prev[1]) * (i / nSteps);
+              if (eraseStrokesAt(studio.activeView, ix, iy, r)) {
+                anyChange = true;
+              }
+            }
+            studio.lastErasePos = [x, y];
+            if (anyChange) {
+              studio.hasModifiedInDrag = true;
+              scheduleSketchSave(false);
+              renderInventionScreen();
+            } else {
+              renderSketchCanvas();
+            }
+          } else {
+            renderSketchCanvas();
+          }
+          return;
+        }
+
+        if (!studio.isPointerDown) return;
+
+        if (!studio.draftStroke) return;
+        if (studio.draftStroke.type === "pen") {
+          const pts = studio.draftStroke.points;
+          const prev = pts[pts.length - 1];
+          if (!prev || Math.hypot(x - prev[0], y - prev[1]) >= 2.0) {
+            pts.push([x, y]);
+          }
+        } else {
+          studio.draftStroke.x2 = x;
+          studio.draftStroke.y2 = y;
+        }
+        renderSketchCanvas();
+      });
+
+      const finishPointer = () => {
+        if (!studio.isPointerDown) return;
+        studio.isPointerDown = false;
+        studio.lastErasePos = null;
+
+        if (studio.recording) {
+          if (studio.activeCallout && studio.activeCallout.points.length > 1) {
+            studio.calloutTrails.push({
+              view: studio.activeCallout.view,
+              points: studio.activeCallout.points,
+              createdAt: performance.now(),
+            });
+          }
+          studio.activeCallout = null;
+          return;
+        }
+
+        if (studio.tool === "eraser") {
+          if (studio.hasModifiedInDrag && studio.preDragSnapshot) {
+            pushUndoSnapshot(studio.activeView, studio.preDragSnapshot);
+            scheduleSketchSave(false);
+            renderInventionScreen();
+          }
+          studio.preDragSnapshot = null;
+          studio.hasModifiedInDrag = false;
+          renderSketchCanvas();
+          return;
+        }
+
+        if (studio.draftStroke) {
+          const ds = studio.draftStroke;
+          studio.draftStroke = null;
+          const valid =
+            ds.type === "pen"
+              ? ds.points.length >= 1
+              : Math.hypot(ds.x2 - ds.x1, ds.y2 - ds.y1) >= 4;
+          if (valid) {
+            if (studio.preDragSnapshot) {
+              pushUndoSnapshot(studio.activeView, studio.preDragSnapshot);
+            }
+            studio.views[studio.activeView].push(ds);
+            scheduleSketchSave(false);
+          }
+          studio.preDragSnapshot = null;
+          studio.hasModifiedInDrag = false;
+          renderInventionScreen();
+        }
+      };
+
+      sketchCanvas.addEventListener("pointerup", finishPointer);
+      sketchCanvas.addEventListener("pointercancel", finishPointer);
+      sketchCanvas.addEventListener("pointerleave", () => {
+        if (studio.recording && !studio.isPointerDown) {
+          studio.pointerPos = null;
+        } else if (!studio.recording && !studio.isPointerDown) {
+          studio.pointerPos = null;
+          renderSketchCanvas();
+        }
+      });
+    }
+
+    // Keyboard shortcuts for studio drawing: Ctrl+Z (Undo) and Ctrl+Y / Ctrl+Shift+Z (Redo)
+    window.addEventListener("keydown", (e) => {
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable)) {
+        return;
+      }
+      if (state.screen !== "invention" || state.subview !== "define") {
+        return;
+      }
+      if (studio.recording || studio.preparing || state.videoWatching) return;
+
+      const isMac = navigator.platform && navigator.platform.toUpperCase().indexOf("MAC") >= 0;
+      const cmdOrCtrl = isMac ? e.metaKey : e.ctrlKey;
+
+      if (cmdOrCtrl && (e.key === "z" || e.key === "Z")) {
+        e.preventDefault();
+        if (e.shiftKey) {
+          performRedo(studio.activeView);
+        } else {
+          performUndo(studio.activeView);
+        }
+      } else if (cmdOrCtrl && (e.key === "y" || e.key === "Y")) {
+        e.preventDefault();
+        performRedo(studio.activeView);
+      }
+    });
+
     $("refresh-settings-btn").addEventListener("click", async () => {
       try {
         await refreshBootstrap();
@@ -931,32 +3086,362 @@
       }
     });
 
-    $("chat-composer-form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      const emberOk = state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured;
-      if (!emberOk) {
-        showError("MODEL_API_KEY is missing in .env. Live muse-ember-1.0 chat refuses to fabricate mock answers.");
-        return;
+    async function submitChatMessage() {
+      if (state.chatSending || !state.activeInventionId) return;
+      const inputEl = $("chat-input");
+      const text = (inputEl ? inputEl.value : "").trim();
+      if (!text) return;
+
+      clearError();
+      const targetInvId = state.activeInventionId;
+      state.chatSending = true;
+      state.pendingUserMessage = text;
+      renderChatPanel(
+        state.activeDetail,
+        Boolean(state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured)
+      );
+
+      try {
+        const res = await apiFetch(`/api/inventions/${encodeURIComponent(targetInvId)}/chat`, {
+          method: "POST",
+          body: JSON.stringify({ message: text }),
+        });
+        state.chatSending = false;
+        state.pendingUserMessage = "";
+        if (inputEl) inputEl.value = "";
+        if (state.activeInventionId === targetInvId) {
+          state.activeDetail = res.detail;
+        }
+        state.usage = res.usage;
+        await refreshBootstrap();
+        renderAll();
+      } catch (err) {
+        state.chatSending = false;
+        state.pendingUserMessage = "";
+        try {
+          await refreshBootstrap();
+        } catch (_) {
+          // ignore secondary refresh error
+        }
+        renderAll();
+        showError(err.message);
       }
-      showError("Live /v1/responses chat & recall_invention streaming connects in Phase 2.");
+    }
+
+    $("chat-composer-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await submitChatMessage();
     });
 
-    $("run-verdict-btn").addEventListener("click", () => {
+    $("chat-input").addEventListener("keydown", async (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        await submitChatMessage();
+      }
+    });
+
+    async function executeVerdictStepsForInvention(invId, stepKeys, stepOptions = {}) {
+      for (const stepKey of stepKeys) {
+        state.verdictRunning = true;
+        state.verdictInventionId = invId;
+        state.verdictRunningStep = stepKey;
+        renderAll();
+
+        const bodyPayload = {
+          force_patent_refresh: Boolean(stepKey === "patents" && stepOptions.forcePatentRefresh),
+          custom_patent_query: stepKey === "patents" ? String(stepOptions.customPatentQuery || "") : "",
+          preliminary_only: Boolean(stepKey === "score" && stepOptions.preliminaryOnly),
+          reasoning_effort: String(stepOptions.reasoningEffort || ""),
+        };
+
+        const res = await apiFetch(
+          `/api/inventions/${encodeURIComponent(invId)}/verdict/step/${encodeURIComponent(stepKey)}`,
+          {
+            method: "POST",
+            body: JSON.stringify(bodyPayload),
+          }
+        );
+
+        if (state.activeInventionId === invId) {
+          state.activeDetail = res.detail;
+        }
+        state.usage = res.usage;
+        await refreshBootstrap();
+        renderAll();
+      }
+    }
+
+    async function runFullVerdictForActive(opts = {}) {
+      if (state.verdictRunning || state.listRunnerActive || !state.activeInventionId) return;
       const emberOk = state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured;
       if (!emberOk) {
         showError("MODEL_API_KEY is missing in .env. Viability investigation requires live muse-ember-1.0 access.");
         return;
       }
-      showError("Guided Viability Verdict pipeline connects in Phase 4.");
-    });
+      clearError();
+      const targetId = state.activeInventionId;
+      try {
+        await executeVerdictStepsForInvention(
+          targetId,
+          VERDICT_STEPS_META.map((s) => s.key),
+          opts
+        );
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        state.verdictRunning = false;
+        state.verdictRunningStep = null;
+        state.verdictInventionId = null;
+        try {
+          await refreshBootstrap();
+        } catch (_) {}
+        renderAll();
+      }
+    }
 
-    $("check-all-btn").addEventListener("click", () => {
+    async function runSingleVerdictStepForActive(stepKey, opts = {}) {
+      if (state.verdictRunning || state.listRunnerActive || !state.activeInventionId) return;
+      const emberOk = state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured;
+      if (!emberOk) {
+        showError("MODEL_API_KEY is missing in .env. Viability checks require live muse-ember-1.0 access.");
+        return;
+      }
+      clearError();
+      const targetId = state.activeInventionId;
+      // If refreshing an evidence card (1..4) and an assessment already exists, also re-score automatically when requested
+      const steps = [stepKey];
+      if (opts.alsoRescore && stepKey !== "score") {
+        steps.push("score");
+      }
+      try {
+        await executeVerdictStepsForInvention(targetId, steps, opts);
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        state.verdictRunning = false;
+        state.verdictRunningStep = null;
+        state.verdictInventionId = null;
+        try {
+          await refreshBootstrap();
+        } catch (_) {}
+        renderAll();
+      }
+    }
+
+    async function runReadyCheckAcrossList() {
+      if (state.listRunnerActive || state.verdictRunning) return;
       const emberOk = state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured;
       if (!emberOk) {
         showError("MODEL_API_KEY is missing in .env. Ready checks require live muse-ember-1.0 access.");
         return;
       }
-      showError("List-wide ready check connects in Phase 4.");
+      if (!state.inventions || state.inventions.length === 0) return;
+
+      clearError();
+      // Prioritize unrated or stale-spec inventions first; if all are current & non-preliminary, run across all sequentially
+      let queue = state.inventions.filter((inv) => {
+        const ass = inv.latest_assessment;
+        if (!ass || ass.potential_score == null || ass.is_preliminary) return true;
+        return Number(inv.spec_version) > Number(ass.spec_version || 1);
+      });
+      if (queue.length === 0) {
+        queue = state.inventions.slice();
+      }
+
+      state.listRunnerActive = true;
+      state.listRunnerStopRequested = false;
+      renderAll();
+
+      try {
+        for (let idx = 0; idx < queue.length; idx += 1) {
+          if (state.listRunnerStopRequested) break;
+          const inv = queue[idx];
+          for (const sm of VERDICT_STEPS_META) {
+            if (state.listRunnerStopRequested) break;
+            state.listRunnerLabel = `Checking ${idx + 1} of ${queue.length}: "${inv.name}" — Step ${sm.num}/5 (${sm.short})…`;
+            renderAll();
+
+            const res = await apiFetch(
+              `/api/inventions/${encodeURIComponent(inv.id)}/verdict/step/${encodeURIComponent(sm.key)}`,
+              {
+                method: "POST",
+                body: JSON.stringify({
+                  force_patent_refresh: false,
+                  custom_patent_query: "",
+                  preliminary_only: false,
+                  reasoning_effort: "",
+                }),
+              }
+            );
+            state.usage = res.usage;
+            if (state.activeInventionId === inv.id) {
+              state.activeDetail = res.detail;
+            }
+            await refreshBootstrap();
+            renderAll();
+          }
+        }
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        state.listRunnerActive = false;
+        state.listRunnerStopRequested = false;
+        state.listRunnerLabel = "";
+        try {
+          await refreshBootstrap();
+        } catch (_) {}
+        renderAll();
+      }
+    }
+
+    $("run-verdict-btn").addEventListener("click", async () => {
+      await runFullVerdictForActive();
+    });
+
+    const prelimBtnEl = $("run-prelim-btn");
+    if (prelimBtnEl) {
+      prelimBtnEl.addEventListener("click", async () => {
+        await runSingleVerdictStepForActive("score", { preliminaryOnly: true });
+      });
+    }
+
+    $("check-all-btn").addEventListener("click", async () => {
+      await runReadyCheckAcrossList();
+    });
+
+    const stopRunnerBtn = $("stop-list-runner-btn");
+    if (stopRunnerBtn) {
+      stopRunnerBtn.addEventListener("click", () => {
+        state.listRunnerStopRequested = true;
+        state.listRunnerLabel = "Stopping after current step finishes…";
+        renderListScreen();
+      });
+    }
+
+    // Delegated clicks & forms inside #verdict-stack
+    $("verdict-stack").addEventListener("click", async (e) => {
+      const stepBtn = e.target.closest("[data-run-step]");
+      if (stepBtn && state.activeInventionId) {
+        const stepKey = stepBtn.getAttribute("data-run-step");
+        const hasExistingAss = Boolean(state.activeDetail && state.activeDetail.latest_assessment);
+        await runSingleVerdictStepForActive(stepKey, {
+          forcePatentRefresh: stepKey === "patents",
+          alsoRescore: hasExistingAss && stepKey !== "score",
+        });
+        return;
+      }
+
+      if (e.target.closest("[data-toggle-patent-query]")) {
+        state.showCustomPatentQuery = !state.showCustomPatentQuery;
+        renderInventionScreen();
+        return;
+      }
+
+      if (e.target.closest("[data-cancel-patent-query]")) {
+        state.showCustomPatentQuery = false;
+        renderInventionScreen();
+        return;
+      }
+
+      const openDisp = e.target.closest("[data-open-dispute]");
+      if (openDisp) {
+        const key = openDisp.getAttribute("data-open-dispute");
+        state.disputingCriterionKey = state.disputingCriterionKey === key ? null : key;
+        renderInventionScreen();
+        return;
+      }
+
+      if (e.target.closest("[data-cancel-dispute]")) {
+        state.disputingCriterionKey = null;
+        renderInventionScreen();
+        return;
+      }
+
+      const remComp = e.target.closest("[data-remove-competitor]");
+      if (remComp && state.activeInventionId) {
+        const cardId = remComp.getAttribute("data-remove-competitor");
+        clearError();
+        try {
+          state.activeDetail = await apiFetch(
+            `/api/inventions/${encodeURIComponent(state.activeInventionId)}/verdict/competitors/${encodeURIComponent(cardId)}`,
+            { method: "DELETE" }
+          );
+          await refreshBootstrap();
+          renderAll();
+        } catch (err) {
+          showError(err.message);
+        }
+      }
+    });
+
+    $("verdict-stack").addEventListener("submit", async (e) => {
+      const compForm = e.target.closest("[data-add-competitor-form]");
+      if (compForm && state.activeInventionId) {
+        e.preventDefault();
+        clearError();
+        const urlVal = compForm.querySelector("[name='url']").value.trim();
+        const titleVal = compForm.querySelector("[name='title']").value.trim();
+        try {
+          state.activeDetail = await apiFetch(
+            `/api/inventions/${encodeURIComponent(state.activeInventionId)}/verdict/competitors`,
+            {
+              method: "POST",
+              body: JSON.stringify({ url: urlVal, title: titleVal, note: titleVal }),
+            }
+          );
+          compForm.reset();
+          await refreshBootstrap();
+          renderAll();
+        } catch (err) {
+          showError(err.message);
+        }
+        return;
+      }
+
+      const patForm = e.target.closest("#custom-patent-query-form");
+      if (patForm && state.activeInventionId) {
+        e.preventDefault();
+        const qVal = patForm.querySelector("[name='query']").value.trim();
+        if (!qVal) return;
+        state.customPatentQueryDraft = qVal;
+        state.showCustomPatentQuery = false;
+        const hasExistingAss = Boolean(state.activeDetail && state.activeDetail.latest_assessment);
+        await runSingleVerdictStepForActive("patents", {
+          forcePatentRefresh: true,
+          customPatentQuery: qVal,
+          alsoRescore: hasExistingAss,
+        });
+        return;
+      }
+
+      const dispForm = e.target.closest("[data-submit-dispute]");
+      if (dispForm && state.activeInventionId) {
+        e.preventDefault();
+        clearError();
+        const criterionKey = dispForm.getAttribute("data-submit-dispute");
+        const noteVal = dispForm.querySelector("[name='note']").value.trim();
+        if (!noteVal) return;
+        const submitter = e.submitter;
+        const mode = (submitter && submitter.getAttribute("data-dispute-mode")) || "save";
+        try {
+          const res = await apiFetch(
+            `/api/inventions/${encodeURIComponent(state.activeInventionId)}/verdict/dispute`,
+            {
+              method: "POST",
+              body: JSON.stringify({ criterion_key: criterionKey, note: noteVal }),
+            }
+          );
+          state.disputingCriterionKey = null;
+          state.activeDetail = res.detail;
+          await refreshBootstrap();
+          renderAll();
+          if (mode === "rescore") {
+            await runSingleVerdictStepForActive("score");
+          }
+        } catch (err) {
+          showError(err.message);
+        }
+      }
     });
   }
 

@@ -7,7 +7,7 @@ Inside an open invention, a clean two-view switch sits at the top beside the inv
 1. **`Define & Show`** — Build shared understanding: sketch the idea first, record a tight spoken walkthrough, talk with Muse Ember, and confirm the live **Invention Spec ("What Ember Understands")** inline.
 2. **`Viability Verdict`** — Decide whether it is worth pursuing: run the guided viability investigation and read Ember's candid, sourced assessment of **Real Need vs. Market Bloat**, **Patent Closeness**, **Ease of Bringing to Market**, **Likely Troubles**, **Who Actually Needs It**, and the **Challenged Score**.
 
-A gimmick board of decorative charts is still out of scope. **`Viability Verdict`** is a structured engineering and market brief backed by real USPTO links, real product URLs, and an honest score calculation—giving the inventor a clear answer without making them dig through chat scrollback.
+A gimmick board of decorative charts is still out of scope. **`Viability Verdict`** is a structured engineering and market brief backed by real patent links, real product URLs, and an honest score calculation—giving the inventor a clear answer without making them dig through chat scrollback.
 
 ---
 
@@ -57,13 +57,13 @@ Below (or beside) the studio sit two columns that work together:
 
 `Viability Verdict` answers the questions an inventor actually cares about before sinking time and money into building a prototype.
 
-At the top sits **Run Viability Investigation** (or **Refresh Verdict** after spec edits), which steps visibly through the evidence pipeline—**USPTO Patents → Real Need vs. Market Bloat → Ease to Market & Likely Troubles → Who Needs It → Skeptical Challenge Pass**—and populates five clear cards:
+At the top sits **Run Viability Investigation** (or **Refresh Verdict** after spec edits), which steps visibly through the evidence pipeline—**Google Patents → Real Need vs. Market Bloat → Ease to Market & Likely Troubles → Who Needs It → Skeptical Challenge Pass**—and populates five clear cards:
 
 | Verdict section | What the inventor sees |
 | --- | --- |
 | **1. Overall Verdict & Score** | Calculated Potential Score (`0–100`), Confidence (`%` + `Preliminary` mark if `<75%`), plain-English pursuit takeaway, **Strongest Advantage**, **Biggest Risk / Dealbreaker**, **Critical Unknown**, and **Best Next Step**, followed by the 8 challenged criteria ([rating.md](rating.md)). Unknown criteria stay blank. Clicking any criterion lets the inventor dispute it in chat. |
 | **2. Real Need vs. Market Bloat** | Blunt assessment of whether this solves a meaningful problem or duplicates a cheap existing product ([viability-verdict.md](viability-verdict.md)). Lists sourced competitor products with verified URLs and prices/review signals, plus an input to add/remove competitor URLs and re-run. |
-| **3. Patent Closeness (USPTO)** | Real applications from the USPTO Open Data Portal: application number, title, closeness summary, mechanical fork from this invention, and clickable public USPTO links ([patent-search.md](patent-search.md)). |
+| **3. Patent Closeness (Google Patents)** | Real publications from Google Patents (via SerpApi): publication number, title, closeness summary, mechanical fork from this invention, and clickable public Google Patents links ([patent-search.md](patent-search.md)). |
 | **4. Ease of Bringing to Market & Likely Troubles** | Build/manufacturing difficulty for the actual drawn mechanism, realistic paths to market (small batch, shop partner, kit, licensing), and concrete engineering, cost, or regulatory troubles likely to come up ([viability-verdict.md](viability-verdict.md)). |
 | **5. Who Actually Needs It** | Who the real buyer is (locked to the spec rather than swapped for a lookalike's buyer), adoption friction, and directional demand signals ([viability-verdict.md](viability-verdict.md)). |
 
@@ -76,7 +76,7 @@ Every card includes a **Discuss / Challenge in Chat →** button that opens `Def
 Settings covers connections and spend for the whole app:
 
 - **Muse Ember (`muse-ember-1.0`):** Live status (`MODEL_API_KEY` present or missing). No mock mode.
-- **USPTO Open Data Portal:** Available or key missing (key stays server-side).
+- **Google Patents (SerpApi):** Available or key missing (key stays server-side).
 - **`ffmpeg`:** Available on `PATH` or missing.
 - **Local semantic embeddings (`nomic-embed-text` on Ollama):** Available or offline. If offline, chat still runs and `FTS5` lexical recall operates without fabricating semantic hits.
 - **Ember usage ledger:** Every call's returned input, cached, output, and reasoning tokens plus computed USD cost. Shows the `$8` warning through December 2, 2026 at 9:00 PM ET without blocking calls.
@@ -88,5 +88,5 @@ Settings covers connections and spend for the whole app:
 On camera, a viewer has to grasp the app in seconds—high-contrast typography, generous canvas space, clear Recall Pause beats, and scores that read without squinting:
 1. Empty list → create an invention from **a name and one sentence**.
 2. **`Define & Show`** → sketch a clean diagram, hit **Record explanation** to walk through how it moves, watch `ffmpeg` cut the clip down, send to Ember, watch proposals land inline on **What Ember Understands**, and accept/reject right there (with a visible `recall_invention` pause beat in chat).
-3. **`Viability Verdict`** → run the investigation and reveal the structured readout: **Real Need vs. Market Bloat** with real links, clickable **USPTO** patent records, **Ease to Market & Likely Troubles**, and the **Challenged Potential Score**.
+3. **`Viability Verdict`** → run the investigation and reveal the structured readout: **Real Need vs. Market Bloat** with real links, clickable **Google Patents** records, **Ease to Market & Likely Troubles**, and the **Challenged Potential Score**.
 4. Return to **All inventions** (with a second invention alongside it) so scores, confidence, and strict per-invention separation read clearly at a glance.

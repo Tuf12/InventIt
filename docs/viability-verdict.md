@@ -5,7 +5,7 @@ Once **`Define & Show`** locks in what the invention actually is, **`Viability V
 Rather than burying research inside chat scrollback or making the inventor click five disconnected research tools, clicking **Run Viability Investigation** executes a single disciplined pipeline where each check informs the next, anchored on the Confirmed Spec ([invention-spec.md](invention-spec.md)) and Invention Memory ([invention-memory.md](invention-memory.md)):
 
 ```text
-1. USPTO Patent Closeness (api.uspto.gov)
+1. Patent Closeness (Google Patents via SerpApi)
        ↓
 2. Real Need vs. Market Bloat (Ember web_search + inventor URLs)
        ↓
@@ -20,11 +20,11 @@ Every card on **`Viability Verdict`** shows sourced, readable prose and links—
 
 ---
 
-## 1. Patent closeness (USPTO)
+## 1. Patent closeness (Google Patents)
 
-Runs first against the free USPTO Open Data Portal (`api.uspto.gov`) so later market checks start from real technical terminology and known prior-art boundaries rather than model guesswork. Full endpoint and key details live in [patent-search.md](patent-search.md).
+Runs first against Google Patents (via SerpApi) so later market checks start from real technical terminology and known prior-art boundaries rather than model guesswork. Full endpoint and key details live in [patent-search.md](patent-search.md).
 
-- Displays real application numbers, titles, closeness to this mechanism, the specific mechanical fork where this invention parts from each patent, and clickable public USPTO links.
+- Displays real publication numbers, titles, closeness to this mechanism, the specific mechanical fork where this invention parts from each patent, and clickable public Google Patents links.
 - Trimmed records live in `comparison_cards`, and key mechanical forks are distilled as `distinction` guardrails so Ember never renames a prior-art mechanism into the user's invention.
 
 ---
@@ -34,7 +34,7 @@ Runs first against the free USPTO Open Data Portal (`api.uspto.gov`) so later ma
 The inventor's blunt commercial question: **Are we solving a meaningful problem in a better way, or just adding more bloat where a cheap existing product already does the job?**
 
 ### How products are gathered
-- **Ember's built-in `web_search`** finds candidate product listings, aimed by the Confirmed Spec and the USPTO patent terms.
+- **Ember's built-in `web_search`** finds candidate product listings, aimed by the Confirmed Spec and the patent terms.
 - **Inventor URLs:** The inventor can add or remove specific competitor URLs directly on the card and re-run.
 - **Strict URL rule:** Every stored candidate in `comparison_cards` requires a verified URL. Unsourced model recollections are discarded; thin or empty results stay explicitly marked unknown rather than pretending the field is empty. There is no headless browser scraper and no third-party retail API.
 

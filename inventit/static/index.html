@@ -76,7 +76,7 @@
           <div class="empty-hero-eyebrow">INVENTIT WORKBENCH · START HERE</div>
           <h1>Test whether your invention is worth building.</h1>
           <p class="empty-hero-lead">
-            Start with a name and one sentence. Sketch it at your own pace, record a quick spoken walkthrough for
+            Start with a name and a short description of the idea. Sketch it at your own pace, record a quick spoken walkthrough for
             <code>muse-ember-1.0</code>, lock in what makes it different, and get a candid, sourced viability verdict.
           </p>
           <form class="intake-card" id="empty-create-form">
@@ -85,8 +85,8 @@
               <input id="empty-name-input" name="name" type="text" maxlength="140" required placeholder="e.g., Gravity-seal solvent funnel" autocomplete="off">
             </div>
             <div class="field-group">
-              <label for="empty-sentence-input">One sentence: what is it and what problem does it solve?</label>
-              <textarea id="empty-sentence-input" name="starter_sentence" rows="2" maxlength="1000" required placeholder="e.g., A drum funnel whose float plug drops shut automatically when the drum hits 90% full so volatile solvent cannot overflow without electronics."></textarea>
+              <label for="empty-sentence-input">Concept &amp; mechanism — what is it and what problem does it solve?</label>
+              <textarea id="empty-sentence-input" name="starter_sentence" rows="4" maxlength="1000" required placeholder="Write as much or as little as you need. e.g., A drum funnel whose float plug drops shut automatically when the drum hits 90% full so volatile solvent cannot overflow without electronics."></textarea>
             </div>
             <div class="intake-actions">
               <button type="submit" class="btn btn-primary btn-lg" id="empty-create-submit">Create Invention &amp; Open Workbench →</button>
@@ -120,12 +120,20 @@
                 <input id="inline-name-input" type="text" maxlength="140" required placeholder="Short working title" autocomplete="off">
               </div>
               <div class="field-group">
-                <label for="inline-sentence-input">One-sentence concept</label>
-                <input id="inline-sentence-input" type="text" maxlength="1000" required placeholder="What it is and the job it does" autocomplete="off">
+                <label for="inline-sentence-input">Concept &amp; mechanism</label>
+                <textarea id="inline-sentence-input" maxlength="1000" rows="3" required placeholder="What it is, how it works, and the problem it solves" autocomplete="off"></textarea>
               </div>
               <button type="submit" class="btn btn-primary">Create →</button>
             </div>
           </form>
+
+          <div class="list-runner-banner hidden" id="list-runner-banner" role="status">
+            <div class="list-runner-info">
+              <span class="rec-dot runner-dot"></span>
+              <span id="list-runner-text">Running viability checks…</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="stop-list-runner-btn">Stop After Current Step</button>
+          </div>
 
           <div class="invention-cards-grid" id="invention-cards-grid">
             <!-- Populated dynamically -->
@@ -188,17 +196,101 @@
             </div>
 
             <div class="studio-body" id="studio-body">
-              <div class="sheet-views-bar" aria-label="Patent sheet views">
-                <span class="sheet-slot active">1. Perspective</span>
-                <span class="sheet-slot">2. Front</span>
-                <span class="sheet-slot">3. Side</span>
-                <span class="sheet-slot">4. Top</span>
-                <span class="sheet-slot">5. How it moves</span>
+              <div class="studio-top-strip">
+                <div class="sheet-views-bar" id="sheet-views-bar" role="tablist" aria-label="Patent sheet views">
+                  <button type="button" class="sheet-slot active" data-sheet-view="perspective">1. Perspective <span class="slot-dot hidden" data-slot-dot="perspective">●</span></button>
+                  <button type="button" class="sheet-slot" data-sheet-view="front">2. Front <span class="slot-dot hidden" data-slot-dot="front">●</span></button>
+                  <button type="button" class="sheet-slot" data-sheet-view="side">3. Side <span class="slot-dot hidden" data-slot-dot="side">●</span></button>
+                  <button type="button" class="sheet-slot" data-sheet-view="top">4. Top <span class="slot-dot hidden" data-slot-dot="top">●</span></button>
+                  <button type="button" class="sheet-slot" data-sheet-view="how_it_moves">5. How it moves <span class="slot-dot hidden" data-slot-dot="how_it_moves">●</span></button>
+                </div>
+
+                <div class="studio-save-state" id="studio-save-state">Mic off · Draw freely</div>
               </div>
-              <div class="studio-stage-placeholder" id="studio-mount">
-                <div class="placeholder-inner">
-                  <strong>Draw-First Canvas &amp; Walkthrough Recorder</strong>
-                  <p>Sketch board (pen, line, arrow, eraser), spoken pointer walkthrough capture, MP4 upload, and <code>ffmpeg</code> silence/stillness cutter attach here in Phase 3.</p>
+
+              <!-- Step 1: Draw Toolbar (disabled automatically during explanation recording) -->
+              <div class="studio-toolbar" id="studio-draw-toolbar">
+                <div class="tool-cluster" role="group" aria-label="Drawing tools">
+                  <button type="button" class="tool-btn active" data-draw-tool="pen" title="Freehand pen">✎ Pen</button>
+                  <button type="button" class="tool-btn" data-draw-tool="line" title="Straight mechanical line">╱ Line</button>
+                  <button type="button" class="tool-btn" data-draw-tool="arrow" title="Callout or motion arrow">↗ Arrow</button>
+                  <button type="button" class="tool-btn" data-draw-tool="eraser" title="Erase strokes">⌫ Eraser</button>
+                </div>
+
+                <div class="tool-cluster" role="group" aria-label="Stroke colors">
+                  <button type="button" class="color-swatch active" data-draw-color="#151a18" style="--swatch:#151a18" title="Blueprint Ink"></button>
+                  <button type="button" class="color-swatch" data-draw-color="#c85024" style="--swatch:#c85024" title="Mechanism Accent"></button>
+                  <button type="button" class="color-swatch" data-draw-color="#1d5bbf" style="--swatch:#1d5bbf" title="Motion / Flow Blue"></button>
+                  <button type="button" class="color-swatch" data-draw-color="#1e6645" style="--swatch:#1e6645" title="Highlight Green"></button>
+                </div>
+
+                <div class="tool-cluster" role="group" aria-label="Stroke width">
+                  <button type="button" class="tool-btn" data-draw-width="1.5" title="Very Fine (1.5px stroke / 6px eraser)">Very Fine</button>
+                  <button type="button" class="tool-btn" data-draw-width="2.5" title="Fine (2.5px stroke / 11px eraser)">Fine</button>
+                  <button type="button" class="tool-btn active" data-draw-width="4.5" title="Medium (4.5px stroke / 18px eraser)">Med</button>
+                  <button type="button" class="tool-btn" data-draw-width="7.5" title="Bold (7.5px stroke / 28px eraser)">Bold</button>
+                </div>
+
+                <div class="tool-cluster tool-cluster-right">
+                  <button type="button" class="btn btn-secondary btn-sm" id="studio-undo-btn" title="Undo (Ctrl+Z)">↶ Undo</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="studio-redo-btn" title="Redo (Ctrl+Y)">↷ Redo</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="studio-clear-view-btn">Clear View</button>
+                </div>
+              </div>
+
+              <!-- Canvas Stage + Optional Prepared MP4 Preview Split -->
+              <div class="studio-stage-grid" id="studio-stage-grid">
+                <div class="canvas-frame" id="studio-canvas-frame">
+                  <canvas id="sketch-canvas" width="960" height="540"></canvas>
+                  <div class="recording-hud hidden" id="studio-recording-hud">
+                    <span class="rec-dot"></span>
+                    <strong id="studio-rec-timer">00:00</strong>
+                    <span id="studio-rec-hint">Speak &amp; point on the sheet · Drag to spotlight · Click tabs above to switch views</span>
+                  </div>
+                </div>
+
+                <!-- Step 3: Trimmed MP4 Preview & Send Card -->
+                <div class="studio-preview-card hidden" id="studio-preview-card">
+                  <div class="preview-card-head">
+                    <div>
+                      <div class="eyebrow">COMPACT FFMPEG CUT</div>
+                      <strong id="studio-preview-title">Trimmed Walkthrough Ready</strong>
+                    </div>
+                    <span class="badge badge-confirmed" id="studio-token-badge">Checking tokens…</span>
+                  </div>
+
+                  <div class="preview-parts-bar hidden" id="studio-preview-parts-bar"></div>
+
+                  <video id="studio-preview-video" class="studio-video-player" controls preload="metadata"></video>
+
+                  <div class="preview-telemetry" id="studio-preview-telemetry"></div>
+
+                  <div class="preview-note-group">
+                    <input type="text" id="studio-watch-note" maxlength="500" placeholder="Optional note for Muse Ember (e.g., focus on how View 5 vents pressure)…">
+                  </div>
+
+                  <div class="preview-actions">
+                    <button type="button" class="btn btn-primary" id="studio-send-ember-btn">Send Walkthrough to Muse Ember →</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="studio-rerecord-btn" title="Start a fresh voiceover without erasing your drawings">Re-record Explanation (Keep Drawings)</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 2: Record Explanation OR Upload Video Action Bar -->
+              <div class="studio-capture-bar">
+                <div class="capture-left">
+                  <button type="button" class="btn btn-primary" id="studio-record-btn">● Record Explanation</button>
+                  <button type="button" class="btn btn-danger hidden" id="studio-stop-btn">■ Stop &amp; Trim with ffmpeg</button>
+                  <button type="button" class="btn btn-secondary btn-sm hidden" id="studio-cancel-rec-btn">Cancel Take</button>
+
+                  <label class="btn btn-secondary upload-video-label" id="studio-upload-label">
+                    <span>↑ Upload MP4 / Video</span>
+                    <input type="file" id="studio-upload-input" accept="video/mp4,video/webm,video/quicktime,video/*" class="hidden">
+                  </label>
+                </div>
+
+                <div class="capture-status" id="studio-capture-status">
+                  Draw 1 or more views with mic off, then click <strong>Record Explanation</strong> (or upload an existing video).
                 </div>
               </div>
             </div>
@@ -248,15 +340,24 @@
         <!-- SUBVIEW 2: VIABILITY VERDICT -->
         <div class="subview hidden" id="subview-verdict">
           <div class="verdict-action-bar">
-            <div>
+            <div class="verdict-action-copy">
               <div class="eyebrow">GUIDED VIABILITY INVESTIGATION</div>
               <h2>Should You Pursue This Invention?</h2>
-              <p>Runs USPTO Patent Closeness → Real Need vs. Market Bloat → Ease to Market &amp; Troubles → Buyer Reality → Skeptical Challenge Score.</p>
+              <p>Runs Google Patents Closeness → Real Need vs. Market Bloat → Ease to Market &amp; Troubles → Buyer Reality → Skeptical Challenge Score.</p>
             </div>
             <div class="verdict-cta-group">
-              <span class="tech-pill" id="verdict-uspto-pill">USPTO checking…</span>
+              <span class="tech-pill" id="verdict-patent-pill">Patents checking…</span>
+              <button type="button" class="btn btn-secondary" id="run-prelim-btn" title="Score only what Confirmed Spec &amp; Walkthrough support (0 external searches)">Preliminary Spec Check</button>
               <button type="button" class="btn btn-primary btn-lg" id="run-verdict-btn">Run Viability Investigation</button>
             </div>
+          </div>
+
+          <div class="verdict-stale-banner hidden" id="verdict-stale-banner" role="status">
+            <span id="verdict-stale-text"></span>
+          </div>
+
+          <div class="verdict-stepper" id="verdict-stepper" aria-label="Viability investigation pipeline progress">
+            <!-- Populated dynamically -->
           </div>
 
           <div class="verdict-stack" id="verdict-stack">

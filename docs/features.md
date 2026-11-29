@@ -40,9 +40,9 @@ The Confirmed Spec sits at the front of every request so the prefix caches; targ
 
 Once the spec captures the idea, running the **Viability Investigation** gathers outside evidence and produces a structured, candid readout:
 
-### Patent closeness (USPTO)
+### Patent closeness (Google Patents via SerpApi)
 
-Queries the free USPTO Open Data Portal (`api.uspto.gov`)—never `web_search` guesses—for real patent applications, compares them against the Confirmed Spec and Invention Memory, names exact application numbers and mechanical forks, and links straight to each public USPTO page. See [patent-search.md](patent-search.md).
+Queries Google Patents via SerpApi—never ungrounded `web_search` guesses—for real patent publications, compares them against the Confirmed Spec and Invention Memory, names exact publication numbers and mechanical forks, and links straight to each public Google Patents page. See [patent-search.md](patent-search.md).
 
 ### Real need vs. market bloat
 

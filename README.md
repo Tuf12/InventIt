@@ -22,17 +22,17 @@ InventIt splits each invention's workspace into two clear stages—**`Define & S
 
 **Invention memory.** A per-invention store of why confirmed mechanisms stand, what branches were rejected, where the model previously drifted, and how this idea parts from familiar neighbors (`distinction`, `rejection`, `drift_correction`, `rationale`, `video_grounding`). The deterministic Identity Frame stays at the front of every turn so the prefix caches, targeted guardrails follow, and Ember can call `recall_invention` mid-reasoning on `/v1/responses` (preserving `reasoning.encrypted_content`) to pause, check this invention's store, and continue without guessing. The design is in [docs/invention-memory.md](docs/invention-memory.md).
 
-**Candid Viability Verdict.** One guided investigation checks real USPTO applications, searches existing market products to answer **Real Need vs. Market Bloat**, evaluates **Ease of Bringing to Market & Likely Troubles** plus **Who Actually Needs It**, and runs a two-pass **Challenged Viability Score** so the inventor gets both an honest readout and a comparable score across their list.
+**Candid Viability Verdict.** One guided investigation checks real patent publications (Google Patents via SerpApi), searches existing market products to answer **Real Need vs. Market Bloat**, evaluates **Ease of Bringing to Market & Likely Troubles** plus **Who Actually Needs It**, and runs a two-pass **Challenged Viability Score** so the inventor gets both an honest readout and a comparable score across their list.
 
 ## What you can do
 
 - Keep an invention list and open one invention at a time.
 - Sketch your idea first, then record a tight spoken walkthrough (or upload a video) so `ffmpeg` trims it and Ember proposes inline spec takeaways.
 - Lock in **What Ember Understands** inline (`Accept`, `Reject`, `Edit`) without digging through a multi-tab wiki.
-- Run a **Viability Investigation** covering USPTO patent closeness, **Real Need vs. Market Bloat** (sourced competitor URLs), **Ease of Bringing to Market & Likely Troubles**, and **Who Actually Needs It**.
+- Run a **Viability Investigation** covering patent closeness (Google Patents via SerpApi), **Real Need vs. Market Bloat** (sourced competitor URLs), **Ease of Bringing to Market & Likely Troubles**, and **Who Actually Needs It**.
 - Get an evidence-weighted, skeptically challenged **Potential Score + Confidence** and compare ideas on your list to see which one is worth pursuing first.
 
-Each step stays scoped to one invention. Details live in [docs/features.md](docs/features.md). The live spec is in [docs/invention-spec.md](docs/invention-spec.md). Invention memory is in [docs/invention-memory.md](docs/invention-memory.md). The draw-then-explain video studio is in [docs/show-the-idea.md](docs/show-the-idea.md). The guided viability investigation (Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It) is in [docs/viability-verdict.md](docs/viability-verdict.md). USPTO patent search is in [docs/patent-search.md](docs/patent-search.md). Scoring and the Challenge Pass are in [docs/rating.md](docs/rating.md). Architecture is in [docs/structure.md](docs/structure.md). The build plan is in [docs/implementation-plan.md](docs/implementation-plan.md). Screen layout is in [docs/screens.md](docs/screens.md). Contest checklist is in [docs/contest.md](docs/contest.md).
+Each step stays scoped to one invention. Details live in [docs/features.md](docs/features.md). The live spec is in [docs/invention-spec.md](docs/invention-spec.md). Invention memory is in [docs/invention-memory.md](docs/invention-memory.md). The draw-then-explain video studio is in [docs/show-the-idea.md](docs/show-the-idea.md). The guided viability investigation (Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It) is in [docs/viability-verdict.md](docs/viability-verdict.md). Patent search is in [docs/patent-search.md](docs/patent-search.md). Scoring and the Challenge Pass are in [docs/rating.md](docs/rating.md). Architecture is in [docs/structure.md](docs/structure.md). The build plan is in [docs/implementation-plan.md](docs/implementation-plan.md). Screen layout is in [docs/screens.md](docs/screens.md). Contest checklist is in [docs/contest.md](docs/contest.md).
 
 ## Hackathon boundaries
 
@@ -65,7 +65,7 @@ cp .env.example .env
 python -m inventit
 ```
 
-Open http://127.0.0.1:8787 . Machine-readable status is http://127.0.0.1:8787/health .
+That command starts the API and serves the workbench from `inventit/static/` at `/` and `/static/*`. In development (default), it opens http://127.0.0.1:8787 in your browser and reloads when files under `inventit/` change. Do not open `index.html` as a `file://` page—the UI needs the server for `/api/*` and asset paths. Machine-readable status is http://127.0.0.1:8787/health .
 
 Product calls are live `muse-ember-1.0` requests. There is no mock mode and no test mode. Set `MODEL_API_KEY` in `.env`. If the key is missing, the app says so and does not invent a reply.
 
@@ -86,7 +86,7 @@ Recorded for the first setup pass. Operator checks that this machine cannot see 
 - **Hosting.** One person on this machine. No in-app login. The contest is solo and does not ask for user accounts. The Meta Model API account is the builder's key.
 - **Video.** The inventor draws first on the sketch board at their own pace, then records a spoken walkthrough pointing over the finished views (or uploads an MP4/video), and `ffmpeg` trims silence and static stretches. Ember accepts the MP4 and returns structured spec proposals and chat text. There is no footage-generation service and no video API key. `ffmpeg` is on this machine with libx264 and AAC, and `/health` reports it.
 - **Invention memory and recall.** On `/v1/responses`, a `recall_invention` tool call pauses the turn inside Ember's reasoning loop, searches this invention's local hybrid store (`sqlite-vec` + `FTS5`), replays `reasoning.encrypted_content` with the result, and resumes reasoning. Full details are in [docs/invention-memory.md](docs/invention-memory.md). Embeddings run on local Ollama `nomic-embed-text`.
-- **Viability research.** Patent closeness uses the free USPTO Open Data Portal key. Existing-product checks (Real Need vs. Market Bloat) use Ember's built-in `web_search` plus URLs the inventor adds, with verified URLs required ([docs/viability-verdict.md](docs/viability-verdict.md)).
+- **Viability research.** Patent closeness uses Google Patents via SerpApi. Existing-product checks (Real Need vs. Market Bloat) use Ember's built-in `web_search` plus URLs the inventor adds, with verified URLs required ([docs/viability-verdict.md](docs/viability-verdict.md)).
 - **Spend.** Each Ember response is priced from the token counts it returned: uncached input at $0.10 per million, cached input at $0.004 per million, output at $0.50 per million. Reasoning tokens are inside the output count. Through December 2, 2026 at 9:00 PM ET the app warns at $8 of that computed total, and calls still send. After the deadline the log remains and the warning is off. Going over $10 disqualifies the contest entry. The next reply is not priced before it exists.
 - **Starting state.** The list starts empty. The inventor creates the inventions. There is no seeded sample.
 

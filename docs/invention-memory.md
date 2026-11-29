@@ -19,7 +19,7 @@ Task-runner agents remember **how a discrete job succeeded** (commands run, exit
 | **3. Private reasoning runs before streaming** | Watches visible output streams for `<recall>...</recall>`, kills the stream, splices text into an assistant prefix, and restarts. | On Meta's Model API (`MetaReasoning.md`), raw chain-of-thought is private (`reasoning_content` is redacted to empty for external keys) and finishes **before** the first visible token streams. Waiting for `<recall>` in visible text fires *after* Ember has already reasoned—and drifted—without that memory, and aborting mid-stream discards `reasoning.encrypted_content` and breaks structured JSON output. |
 | **4. Split-brain with the Invention Spec** | Stores a separate static brief and unlinked `decisions` table. | InventIt already maintains a live four-block Invention Spec ([invention-spec.md](invention-spec.md)). An unlinked brief and decisions store will contradict the Spec whenever an entry is edited or replaced. |
 | **5. Prompt-cache invalidation** | Injects dynamic `<episodic_context>` into the system prompt on every turn. | Mutating the leading system prefix on every turn busts Meta prompt caching (`$0.10/M` uncached vs. `$0.004/M` cached—a 25× difference). |
-| **6. Dense vectors blur exact mechanics** | Relies on dense embeddings alone or shell-command entities. | Dense embeddings blur dimensions (`18°`, `0.4 mm`), materials (`nitinol`, `PTFE`), coined part names (`flex-throat`), and USPTO numbers (`17/452,109`). |
+| **6. Dense vectors blur exact mechanics** | Relies on dense embeddings alone or shell-command entities. | Dense embeddings blur dimensions (`18°`, `0.4 mm`), materials (`nitinol`, `PTFE`), coined part names (`flex-throat`), and patent publication numbers (`US20240123456A1`). |
 
 ---
 
@@ -94,7 +94,7 @@ Inventor turn / task step (scoped to invention_id)
   ├─ Checkpoint 1: Pre-reasoning assembly
   │    ├─ [Cached Prefix] Static instructions + Reasoning Anchor Protocol
   │    ├─ [Cached Prefix] Deterministic Identity Frame (Confirmed Spec)
-  │    ├─ [Dynamic] Step evidence (USPTO records / web_search product candidates)
+  │    ├─ [Dynamic] Step evidence (patent records / web_search product candidates)
   │    ├─ [Dynamic] Targeted <invention_guardrails> (hybrid sqlite-vec + FTS5 on this ask)
   │    └─ [Dynamic] Verbatim chat tail (3 turns) + retrieved chat context + current ask
   │
@@ -126,7 +126,7 @@ To take advantage of Meta prompt caching (`$0.004/M` cached vs. `$0.10/M` uncach
      - `How it differs / Not this` (`Confirmed` entries).
      - `Key constraints` (`Confirmed` entries).
 2. **Dynamic turn context (after the cacheable prefix):**
-   - Step-specific evidence (e.g., trimmed USPTO hits or `comparison_cards` during the Viability Verdict pipeline).
+   - Step-specific evidence (e.g., trimmed patent hits or `comparison_cards` during the Viability Verdict pipeline).
    - `<invention_guardrails>` retrieved locally for `query = step_type + current_ask + mentioned_parts` (`WHERE invention_id = ? AND status = 'active'`):
      - **Guardrails (up to 3):** Highest-scoring `drift_correction`, `rejection`, and task-specific `distinction` rows above the hybrid threshold.
      - **Mechanism & kinematic anchors (up to 2):** Highest-scoring active `rationale` and `video_grounding` rows explaining parts touched by this turn.
@@ -194,7 +194,7 @@ During the **Viability Score** step (`rating.md`), Pass 2 (the **Challenge Pass*
 | **New invention (1 sentence)** | Identity Frame only (the initial `Concept & mechanism` sentence). Memory store is empty; nothing is fabricated. | None until further clarification or edits. |
 | **Show the idea (Walkthrough video)** | Identity Frame + active `distinction` / `rejection` guards so Ember reads the drawn views and voiceover as *this* idea, not a generic object. | Inline `spec_proposals` appear on the Live Spec. **On Accept**, `video_grounding` and `rationale` rows are indexed and linked to `spec_entry_id`. |
 | **Dialing in the Spec & Chat** | Guards + rationales matching mentioned parts and constraints. | **Direct edit / Accept:** indexes `rationale` (or `distinction`), supersedes replaced entry's old row. **Reject:** moves to `Rejected paths` and indexes a `rejection` guard. |
-| **Patent check (USPTO)** | Confirmed mechanism + `distinction` + `rejection` terms aim the portal query and stop Ember from renaming a familiar patent mechanism into this invention. | Trimmed USPTO hits go to `comparison_cards`. Key mechanical forks ("US2024... uses X; we use Y") become `distinction` guards. |
+| **Patent check (Google Patents / SerpApi)** | Confirmed mechanism + `distinction` + `rejection` terms aim the search query and stop Ember from renaming a familiar patent mechanism into this invention. | Trimmed patent hits go to `comparison_cards`. Key mechanical forks ("US2024... uses X; we use Y") become `distinction` guards. |
 | **Real Need vs. Market Bloat** | Patent `distinction` guards + `video_grounding` + `rejection` rows aim `web_search` and separate cheap lookalikes from products that genuinely solve the same need. | Sourced URLs go to `comparison_cards`. Functional forks sharpen `distinction` guards; bloat/need verdict populates `Viability Verdict`. |
 | **Ease to Market & Likely Troubles** | `video_grounding` (the hard motion shown on the sheet), material/process `rejection` rows, and buyer `distinction` / `drift_correction` guards so Ember grades *this* build and *this* buyer. | Structured findings populate `Viability Verdict` without overwriting the Confirmed Spec. |
 | **Score + Challenge pass** | Pass 1 reads Spec + verdict findings + active guards. Pass 2 (Challenge) pulls `drift_correction`, `rejection`, and `unverified_assumptions` to audit Pass 1. | Score disagreement by the inventor writes a `drift_correction` / `rationale` record so future assessments keep that critique in view. |
@@ -288,12 +288,12 @@ CREATE VIRTUAL TABLE fts_memory_items USING fts5(
     tokenize = 'porter unicode61'
 );
 
--- Isolated external evidence (USPTO patents & candidate products — never mixed into concept memory)
+-- Isolated external evidence (prior art patents & candidate products — never mixed into concept memory)
 CREATE TABLE comparison_cards (
     id TEXT PRIMARY KEY,
     invention_id TEXT NOT NULL REFERENCES inventions(id) ON DELETE CASCADE,
     kind TEXT NOT NULL CHECK (kind IN ('patent', 'product')),
-    external_id_or_url TEXT NOT NULL,    -- USPTO application number or verified product URL
+    external_id_or_url TEXT NOT NULL,    -- patent publication number or verified product URL
     title TEXT NOT NULL,
     shared_function TEXT NOT NULL,       -- semantic overlap: what job both do
     how_invention_differs TEXT NOT NULL, -- explicit fork keeping the invention separate

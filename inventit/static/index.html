@@ -153,21 +153,24 @@
           </div>
 
           <div class="topbar-right">
-            <!-- Segmented Two-View Switcher -->
+            <!-- Segmented Three-View Switcher -->
             <div class="view-switcher" role="tablist" aria-label="Invention workspace views">
               <button type="button" role="tab" class="view-tab active" id="tab-define" data-subview="define" aria-selected="true">
                 <span>1. Define &amp; Show</span>
                 <span class="proposal-pill hidden" id="tab-define-proposals">0</span>
               </button>
-              <button type="button" role="tab" class="view-tab" id="tab-verdict" data-subview="verdict" aria-selected="false">
-                <span>2. Viability Verdict</span>
+              <button type="button" role="tab" class="view-tab" id="tab-score" data-subview="score" aria-selected="false">
+                <span>2. Viability Score</span>
+              </button>
+              <button type="button" role="tab" class="view-tab" id="tab-evidence" data-subview="evidence" aria-selected="false">
+                <span>3. Evidence Deep Dive</span>
               </button>
             </div>
 
-            <!-- Live Score Chip -->
-            <div class="header-score-chip" id="inv-header-score">
+            <!-- Live Score Chip (clickable shortcut to Score view) -->
+            <button type="button" class="header-score-chip" id="inv-header-score" title="Open Viability Score view">
               <!-- Populated dynamically -->
-            </div>
+            </button>
           </div>
         </header>
 
@@ -181,6 +184,43 @@
 
         <!-- SUBVIEW 1: DEFINE & SHOW -->
         <div class="subview" id="subview-define">
+          <!-- Workspace Focus Mode Bar -->
+          <div class="define-mode-bar">
+            <div class="define-mode-group">
+              <span class="mode-bar-label">WORKSPACE FOCUS:</span>
+              <div class="define-mode-pills" role="tablist" aria-label="Define and show mode">
+                <button type="button" class="mode-pill active" id="mode-split" data-define-mode="split" title="Show both drawing studio and chat/spec">
+                  <span>⊟ Split View</span>
+                </button>
+                <button type="button" class="mode-pill" id="mode-studio" data-define-mode="studio" title="Focus entirely on sketch canvas and walkthrough recording">
+                  <span>🎨 Studio Only</span>
+                </button>
+                <button type="button" class="mode-pill" id="mode-chat" data-define-mode="chat" title="Focus entirely on discussion and live confirmed spec">
+                  <span>💬 Chat &amp; Spec Only</span>
+                </button>
+              </div>
+            </div>
+            <div class="define-status-pill" id="define-status-pill">
+              <span class="status-indicator"></span>
+              <span id="define-status-text">Mic off · Draw views or chat with Ember</span>
+            </div>
+          </div>
+
+          <!-- Studio Collapsed Summary Bar (shown when studio is in Chat Only mode) -->
+          <div class="studio-collapsed-bar hidden" id="studio-collapsed-bar">
+            <div class="studio-collapsed-left">
+              <span class="studio-collapsed-icon">🎨</span>
+              <div>
+                <strong>Sketch Sheet &amp; Walkthrough Studio</strong>
+                <span class="studio-collapsed-sub" id="studio-collapsed-sub">Drawings saved · Click to open studio canvas</span>
+              </div>
+            </div>
+            <div class="studio-collapsed-right">
+              <button type="button" class="btn btn-secondary btn-sm" id="studio-quick-expand-btn">Open Studio Canvas ✎</button>
+              <button type="button" class="btn btn-primary btn-sm" id="studio-quick-rec-btn">● Record Take</button>
+            </div>
+          </div>
+
           <!-- Draw-First Walkthrough Studio -->
           <section class="studio-card" id="walkthrough-studio">
             <div class="studio-header">
@@ -327,7 +367,15 @@
                   <h3>What Ember Understands</h3>
                   <span class="panel-sub">Live Confirmed Spec · Cached at the front of every turn</span>
                 </div>
-                <button type="button" class="btn btn-primary btn-sm" id="goto-verdict-btn">Viability Verdict →</button>
+                <button type="button" class="btn btn-primary btn-sm" id="goto-verdict-btn">Viability Score →</button>
+              </div>
+
+              <!-- Spec Category Filter Bar -->
+              <div class="spec-filter-bar" id="spec-filter-bar">
+                <button type="button" class="spec-filter-tab active" data-spec-filter="all">All Spec (4)</button>
+                <button type="button" class="spec-filter-tab" data-spec-filter="mechanism">1 &amp; 2: Core Mechanism</button>
+                <button type="button" class="spec-filter-tab" data-spec-filter="guards">3: Guards <span class="spec-tab-count" id="spec-guards-count">0</span></button>
+                <button type="button" class="spec-filter-tab" data-spec-filter="assumptions">4: Assumptions <span class="spec-tab-count" id="spec-assumptions-count">0</span></button>
               </div>
 
               <div class="spec-blocks-container" id="spec-blocks-container">
@@ -337,13 +385,32 @@
           </div>
         </div>
 
-        <!-- SUBVIEW 2: VIABILITY VERDICT -->
-        <div class="subview hidden" id="subview-verdict">
+        <!-- SUBVIEW 2: VIABILITY SCORE (EXECUTIVE SUMMARY & DECISION DASHBOARD) -->
+        <div class="subview hidden" id="subview-score">
+          <div class="score-top-strip">
+            <div class="score-top-copy">
+              <div class="eyebrow">EXECUTIVE VERDICT &amp; SCORECARD</div>
+              <h2>Invention Viability Assessment</h2>
+              <p>Two-pass <code>muse-ember-1.0</code> evaluation + Skeptical Challenge Pass grounded in patents, competitor products, and build realities.</p>
+            </div>
+            <div class="score-top-actions">
+              <button type="button" class="btn btn-secondary" id="score-prelim-btn">Preliminary Spec Check</button>
+              <button type="button" class="btn btn-primary" id="score-run-btn">Run Viability Investigation</button>
+            </div>
+          </div>
+
+          <div class="score-view-container" id="score-view-container">
+            <!-- Populated dynamically: Hero verdict, 4 pillars, criteria scorecard, evidence bridges -->
+          </div>
+        </div>
+
+        <!-- SUBVIEW 3: EVIDENCE DEEP DIVE (FULL RESEARCH & SOURCE DETAILS) -->
+        <div class="subview hidden" id="subview-evidence">
           <div class="verdict-action-bar">
             <div class="verdict-action-copy">
-              <div class="eyebrow">GUIDED VIABILITY INVESTIGATION</div>
-              <h2>Should You Pursue This Invention?</h2>
-              <p>Runs Google Patents Closeness → Real Need vs. Market Bloat → Ease to Market &amp; Troubles → Buyer Reality → Skeptical Challenge Score.</p>
+              <div class="eyebrow">DEEP DIVE EVIDENCE &amp; INVESTIGATION</div>
+              <h2>Patents, Competitors, Build Hurdles &amp; Buyer Demand</h2>
+              <p>Full research findings from Google Patents, live web search, manufacturing engineering, and target buyer interviews.</p>
             </div>
             <div class="verdict-cta-group">
               <span class="tech-pill" id="verdict-patent-pill">Patents checking…</span>
@@ -360,8 +427,20 @@
             <!-- Populated dynamically -->
           </div>
 
+          <!-- Section Filter Nav -->
+          <div class="evidence-nav-bar">
+            <div class="evidence-nav-pills" id="evidence-nav-pills">
+              <button type="button" class="evidence-nav-btn active" data-evidence-section="all">All Evidence (4 Sections)</button>
+              <button type="button" class="evidence-nav-btn" data-evidence-section="patents">🔍 Google Patents <span class="nav-count" id="nav-count-patents">0</span></button>
+              <button type="button" class="evidence-nav-btn" data-evidence-section="market_bloat">🛒 Market &amp; Competitors <span class="nav-count" id="nav-count-market">0</span></button>
+              <button type="button" class="evidence-nav-btn" data-evidence-section="ease_and_troubles">⚙️ Manufacturing &amp; Troubles</button>
+              <button type="button" class="evidence-nav-btn" data-evidence-section="who_needs_it">🎯 Target Buyer</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="goto-score-btn">← Back to Viability Score</button>
+          </div>
+
           <div class="verdict-stack" id="verdict-stack">
-            <!-- Populated dynamically: 5 structured Verdict Cards -->
+            <!-- Populated dynamically: Cards for Patents, Market, Ease, Who Needs It, and Concept Lock -->
           </div>
         </div>
       </section>

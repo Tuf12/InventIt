@@ -4,28 +4,44 @@
   const SPEC_BLOCK_META = [
     {
       key: "concept_mechanism",
-      title: "1. Concept & mechanism",
+      title: "1. Concept & Mechanism",
+      icon: "⚙️",
+      themeClass: "theme-distinction",
+      badge: "Core Mechanism",
+      category: "mechanism",
       hint: "What the invention is, the problem it solves, and how it physically operates.",
       addPlaceholder: "Add a confirmed mechanism or operating detail…",
       needsReason: false,
     },
     {
       key: "how_it_differs",
-      title: "2. How it differs / Not this",
+      title: "2. How It Differs / Not This",
+      icon: "⚡",
+      themeClass: "theme-resisted",
+      badge: "Boundaries",
+      category: "mechanism",
       hint: "Explicit boundaries separating this idea from familiar products or lookalikes.",
       addPlaceholder: "e.g., Not a motorized valve—actuated solely by float buoyancy…",
       needsReason: false,
     },
     {
       key: "key_constraints",
-      title: "3. Key constraints",
+      title: "3. Key Constraints & Guardrails",
+      icon: "🛡️",
+      themeClass: "theme-guards",
+      badge: "Guardrails",
+      category: "guards",
       hint: "Target user, environment, materials, power/cost limits, and non-negotiables.",
       addPlaceholder: "e.g., Zero batteries or electronics; must tolerate hydrocarbon solvent…",
       needsReason: false,
     },
     {
       key: "rejected_paths",
-      title: "4. Rejected paths",
+      title: "4. Rejected Paths & Assumptions",
+      icon: "❓",
+      themeClass: "theme-assumptions",
+      badge: "Ruled-Out",
+      category: "assumptions",
       hint: "Ruled-out branches paired with why they were killed so Ember never re-offers them.",
       addPlaceholder: "Ruled-out part, material, or approach…",
       needsReason: true,
@@ -75,7 +91,11 @@
     inventions: [],
     activeInventionId: null,
     activeDetail: null,
-    subview: "define", // "define" | "verdict"
+    subview: "define", // "define" | "score" | "evidence"
+    defineMode: "split", // "split" | "studio" | "chat"
+    specFilter: "all", // "all" | "mechanism" | "guards" | "assumptions"
+    criteriaFilter: "all", // "all" | "scored" | "unscored"
+    evidenceSection: "all", // "all" | "patents" | "market_bloat" | "ease_and_troubles" | "who_needs_it"
     screen: "list",    // "list" | "invention" | "settings"
     studioCollapsed: false,
     openAddBlock: null,
@@ -198,7 +218,9 @@
 
     if (parts[0] === "inventions" && parts[1]) {
       const invId = parts[1];
-      const sub = parts[2] === "verdict" ? "verdict" : "define";
+      let sub = parts[2] || "define";
+      if (sub === "verdict") sub = "score";
+      if (!["define", "score", "evidence"].includes(sub)) sub = "define";
       if (state.activeInventionId && state.activeInventionId !== invId) {
         stopActiveRecordingCleanup(true);
       }
@@ -383,39 +405,58 @@
     const totalMem = Object.values(detail.memory_counts || {}).reduce((a, b) => a + b, 0);
     $("inv-memory-summary").textContent = `${totalMem} active memory guardrail${totalMem === 1 ? "" : "s"}`;
 
-    // Two-view tabs
-    const isDefine = state.subview === "define";
-    $("tab-define").classList.toggle("active", isDefine);
-    $("tab-define").setAttribute("aria-selected", String(isDefine));
-    $("tab-verdict").classList.toggle("active", !isDefine);
-    $("tab-verdict").setAttribute("aria-selected", String(!isDefine));
+    // Three-view tabs
+    const sub = state.subview || "define";
+    const tabDef = $("tab-define");
+    const tabSco = $("tab-score");
+    const tabEvi = $("tab-evidence");
+    if (tabDef) {
+      tabDef.classList.toggle("active", sub === "define");
+      tabDef.setAttribute("aria-selected", String(sub === "define"));
+    }
+    if (tabSco) {
+      tabSco.classList.toggle("active", sub === "score");
+      tabSco.setAttribute("aria-selected", String(sub === "score"));
+    }
+    if (tabEvi) {
+      tabEvi.classList.toggle("active", sub === "evidence");
+      tabEvi.setAttribute("aria-selected", String(sub === "evidence"));
+    }
 
     const pending = Number(detail.pending_proposals || 0);
     const propPill = $("tab-define-proposals");
-    propPill.textContent = String(pending);
-    propPill.classList.toggle("hidden", pending === 0);
+    if (propPill) {
+      propPill.textContent = String(pending);
+      propPill.classList.toggle("hidden", pending === 0);
+    }
 
     // Score chip
     const ass = detail.latest_assessment;
     const scoreChip = $("inv-header-score");
-    if (ass && ass.potential_score != null) {
-      const conf = Math.round(Number(ass.confidence || 0) * 100);
-      scoreChip.innerHTML = `
-        <span class="chip-score-num">${Math.round(ass.potential_score)}</span>
-        <div>
-          <strong>Potential Score</strong>
-          <div style="font-size:11.5px;color:var(--ink-muted)">${conf}% confidence ${ass.is_preliminary ? "· Preliminary" : ""}</div>
-        </div>
-      `;
-    } else {
-      scoreChip.innerHTML = `<span style="color:var(--ink-muted);font-weight:600">Unrated · Lock spec first</span>`;
+    if (scoreChip) {
+      if (ass && ass.potential_score != null) {
+        const conf = Math.round(Number(ass.confidence || 0) * 100);
+        scoreChip.innerHTML = `
+          <span class="chip-score-num">${Math.round(ass.potential_score)}</span>
+          <div>
+            <strong>Potential Score</strong>
+            <div style="font-size:11.5px;color:var(--ink-muted)">${conf}% confidence ${ass.is_preliminary ? "· Preliminary" : ""}</div>
+          </div>
+        `;
+      } else {
+        scoreChip.innerHTML = `<span style="color:var(--ink-muted);font-weight:600">Unrated · Lock spec first</span>`;
+      }
     }
 
     // Missing MODEL_API_KEY banner
     $("missing-ember-key-callout").classList.toggle("hidden", Boolean(emberOk));
 
-    $("subview-define").classList.toggle("hidden", !isDefine);
-    $("subview-verdict").classList.toggle("hidden", isDefine);
+    const sDef = $("subview-define");
+    const sSco = $("subview-score");
+    const sEvi = $("subview-evidence");
+    if (sDef) sDef.classList.toggle("hidden", sub !== "define");
+    if (sSco) sSco.classList.toggle("hidden", sub !== "score");
+    if (sEvi) sEvi.classList.toggle("hidden", sub !== "evidence");
 
     // Studio status & canvas
     $("studio-ffmpeg-pill").textContent = ffmpegOk ? "ffmpeg (libx264 + AAC) ready" : "ffmpeg missing on PATH";
@@ -427,9 +468,11 @@
     renderStudioControls(detail, emberOk, ffmpegOk);
     renderSketchCanvas();
 
+    renderDefineMode(detail);
     renderChatPanel(detail, emberOk);
     renderSpecPanel(detail);
-    renderVerdictView(detail, emberOk, patentOk);
+    renderScoreView(detail, emberOk);
+    renderEvidenceView(detail, emberOk, patentOk);
   }
 
   // --- Sketch Studio & Walkthrough Recorder Engine ---
@@ -1587,17 +1630,83 @@
       : "MODEL_API_KEY missing — live calls refused until configured in .env";
   }
 
+  function renderDefineMode(detail) {
+    const mode = state.defineMode || "split";
+    const studioEl = $("walkthrough-studio");
+    const colsEl = $("define-columns");
+    const collapsedBar = $("studio-collapsed-bar");
+
+    document.querySelectorAll("[data-define-mode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-define-mode") === mode);
+    });
+
+    const drawnCount = SHEET_VIEWS.filter((v) => (studio.views[v.key] || []).length > 0).length;
+    const hasVideo = Boolean(detail && detail.video_walkthrough && detail.video_walkthrough.mp4_url);
+    const videoSecs = hasVideo ? Math.round(Number(detail.video_walkthrough.duration_sec || 0)) : 0;
+
+    let statusText = "Mic off · Ready to sketch or chat";
+    let collapsedSub = `${drawnCount} view${drawnCount === 1 ? "" : "s"} drawn`;
+    if (hasVideo) {
+      collapsedSub += ` · ${videoSecs}s walkthrough ready`;
+      statusText = `Walkthrough ready (${videoSecs}s) · Anchored to Muse Ember`;
+    } else if (drawnCount > 0) {
+      statusText = `${drawnCount} view${drawnCount === 1 ? "" : "s"} sketched · Record explanation when ready`;
+    }
+
+    const statusTextEl = $("define-status-text");
+    if (statusTextEl) statusTextEl.textContent = statusText;
+    const collapsedSubEl = $("studio-collapsed-sub");
+    if (collapsedSubEl) collapsedSubEl.textContent = collapsedSub;
+
+    if (studioEl && colsEl && collapsedBar) {
+      if (mode === "studio") {
+        studioEl.classList.remove("hidden");
+        colsEl.classList.add("hidden");
+        collapsedBar.classList.add("hidden");
+      } else if (mode === "chat") {
+        studioEl.classList.add("hidden");
+        colsEl.classList.remove("hidden");
+        collapsedBar.classList.remove("hidden");
+      } else {
+        studioEl.classList.remove("hidden");
+        colsEl.classList.remove("hidden");
+        collapsedBar.classList.add("hidden");
+      }
+    }
+  }
+
   function renderSpecPanel(detail) {
     const container = $("spec-blocks-container");
+    if (!container) return;
     const spec = detail.spec || {};
+    const filter = state.specFilter || "all";
 
-    container.innerHTML = SPEC_BLOCK_META.map((meta) => {
+    document.querySelectorAll(".spec-filter-tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.getAttribute("data-spec-filter") === filter);
+    });
+
+    const guardsCount = (spec.key_constraints || []).length;
+    const assumptionsCount = (spec.rejected_paths || []).length;
+    const guardsPill = $("spec-guards-count");
+    if (guardsPill) guardsPill.textContent = String(guardsCount);
+    const assumptionsPill = $("spec-assumptions-count");
+    if (assumptionsPill) assumptionsPill.textContent = String(assumptionsCount);
+
+    const visibleBlocks = SPEC_BLOCK_META.filter((m) => {
+      if (filter === "all") return true;
+      if (filter === "mechanism") return m.category === "mechanism";
+      if (filter === "guards") return m.category === "guards";
+      if (filter === "assumptions") return m.category === "assumptions";
+      return true;
+    });
+
+    container.innerHTML = visibleBlocks.map((meta) => {
       const entries = spec[meta.key] || [];
       const isAdding = state.openAddBlock === meta.key;
 
       const entriesHtml =
         entries.length === 0
-          ? `<div style="font-size:12.8px;color:var(--ink-muted);font-style:italic">None recorded yet.</div>`
+          ? `<div class="spec-empty-hint">None recorded yet in this category. Click <strong>+ Add</strong> or clarify with Ember in chat.</div>`
           : entries
               .map((entry) => {
                 if (state.editingEntryId === entry.id) {
@@ -1678,9 +1787,13 @@
         : "";
 
       return `
-        <div class="spec-block">
+        <div class="spec-block ${meta.themeClass || ""}">
           <div class="spec-block-head">
-            <span class="spec-block-title">${escapeHtml(meta.title)}</span>
+            <div class="spec-block-title-row">
+              <span class="spec-block-icon">${meta.icon || "•"}</span>
+              <span class="spec-block-title">${escapeHtml(meta.title)}</span>
+              <span class="spec-block-badge">${escapeHtml(meta.badge)}</span>
+            </div>
             <button type="button" class="btn-ghost" data-open-add="${escapeHtml(meta.key)}">+ Add</button>
           </div>
           <p class="spec-block-hint">${escapeHtml(meta.hint)}</p>
@@ -1797,7 +1910,356 @@
     return `<div class="verdict-foot-telemetry">${chips.join("")}</div>`;
   }
 
-  function renderVerdictView(detail, emberOk, patentOk) {
+  function renderScoreView(detail, emberOk) {
+    const container = $("score-view-container");
+    if (!container) return;
+
+    const inv = detail.invention;
+    const ass = detail.latest_assessment;
+    const reports = detail.verdict_reports || {};
+    const comparisons = detail.comparisons || { patent: [], product: [] };
+    const isRunningHere = state.verdictRunning && state.verdictInventionId === inv.id;
+
+    const scoreRunBtn = $("score-run-btn");
+    const scorePrelimBtn = $("score-prelim-btn");
+    if (scoreRunBtn) {
+      scoreRunBtn.disabled = state.verdictRunning || state.listRunnerActive;
+      scoreRunBtn.textContent = isRunningHere
+        ? "Running Viability Investigation…"
+        : ass
+        ? "↻ Refresh Viability Investigation"
+        : "Run Viability Investigation";
+    }
+    if (scorePrelimBtn) {
+      scorePrelimBtn.disabled = state.verdictRunning || state.listRunnerActive;
+    }
+
+    if (!ass) {
+      container.innerHTML = `
+        <section class="score-hero-card">
+          <div style="text-align:center;padding:28px 16px">
+            <div class="eyebrow" style="margin-bottom:6px">READY TO EVALUATE · NOT ASSESSED YET</div>
+            <h2 style="margin:0 0 10px;font-size:24px">Test Whether This Invention Is Worth Pursuing</h2>
+            <p style="max-width:620px;margin:0 auto 24px;font-size:14.5px;color:var(--ink-secondary);line-height:1.52">
+              Your Confirmed Spec and Walkthrough drawings define what makes this idea unique. Run the Guided Viability Investigation to test it against real Google Patents, discover live market competitor products, evaluate manufacturing hurdles, and compute a two-pass Skeptical Viability Score.
+            </p>
+            <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
+              <button type="button" class="btn btn-secondary" id="score-empty-prelim-btn" ${!emberOk || state.verdictRunning ? "disabled" : ""}>Run Preliminary Spec Check (0 Searches)</button>
+              <button type="button" class="btn btn-primary btn-lg" id="score-empty-run-btn" ${!emberOk || state.verdictRunning ? "disabled" : ""}>Run Full Viability Investigation (5 Steps) →</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="pillars-card">
+          <div class="section-eyebrow-head">
+            <div>
+              <div class="eyebrow">WHAT YOU GET</div>
+              <h3>4 Core Decision Pillars &amp; Sourced Evidence</h3>
+            </div>
+          </div>
+          <div class="pillars-grid-4">
+            <div class="pillar-box pillar-advantage">
+              <div class="pillar-head"><span>🌟</span><span>Strongest Advantage</span></div>
+              <p>The single governing mechanical or market edge that separates your invention from familiar alternatives.</p>
+            </div>
+            <div class="pillar-box pillar-risk">
+              <div class="pillar-head"><span>⚠️</span><span>Biggest Risk / Dealbreaker</span></div>
+              <p>The engineering, physics, regulatory, or adoption hurdle most likely to kill the project early.</p>
+            </div>
+            <div class="pillar-box pillar-unknown">
+              <div class="pillar-head"><span>❓</span><span>Critical Unknown</span></div>
+              <p>The most dangerous unverified assumption that must be tested on a bench prototype first.</p>
+            </div>
+            <div class="pillar-box pillar-action">
+              <div class="pillar-head"><span>🎯</span><span>Best Next Action</span></div>
+              <p>The concrete, low-cost next step to validate or refute viability before spending serious capital.</p>
+            </div>
+          </div>
+        </section>
+      `;
+      return;
+    }
+
+    // Assessed State
+    const assMeta = (ass.criteria && ass.criteria._meta) || {};
+    const confPct = Math.round(Number(ass.confidence || 0) * 100);
+    const confBand = assMeta.confidence_band
+      ? String(assMeta.confidence_band).toUpperCase()
+      : confPct >= 75
+      ? "HIGH"
+      : confPct >= 40
+      ? "MEDIUM"
+      : "LOW";
+
+    let deltaBadgeHtml = "";
+    if (ass.previous_score != null && ass.potential_score != null) {
+      const diff = Math.round((Number(ass.potential_score) - Number(ass.previous_score)) * 10) / 10;
+      const arrow = diff > 0 ? "▲ +" : diff < 0 ? "▼ " : "● ";
+      const movedTxt = ass.moved_criterion ? ` · ${ass.moved_criterion}` : "";
+      deltaBadgeHtml = `<span class="turn-pill accent">${escapeHtml(`${arrow}${diff} from ${Math.round(ass.previous_score)}${movedTxt}`)}</span>`;
+    }
+
+    // Filter criteria
+    const cFilter = state.criteriaFilter || "all";
+    const filteredCriteria = CRITERIA_META.filter((c) => {
+      const cData = ass.criteria && ass.criteria[c.key];
+      const hasNum = cData && typeof cData.score === "number";
+      if (cFilter === "scored") return hasNum;
+      if (cFilter === "unscored") return !hasNum;
+      return true;
+    });
+
+    const criteriaRowsHtml = filteredCriteria.map((c) => {
+      const cData = ass.criteria && ass.criteria[c.key];
+      const hasNum = cData && typeof cData.score === "number";
+      const scoreVal = hasNum ? cData.score : null;
+      const ratingText = hasNum ? `${cData.score} / 10` : "Unscored (unknown)";
+      const ptsNote =
+        hasNum && cData.points != null
+          ? `${Number(cData.points).toFixed(1)} / ${c.weight} pts`
+          : `Max: ${c.weight} pts`;
+
+      let challengeChip = "";
+      if (cData && typeof cData.pass1_score === "number" && hasNum && cData.pass1_score !== cData.score) {
+        challengeChip = `<span class="criterion-challenge-chip">Pass 1: ${cData.pass1_score} → Challenged: ${cData.score}</span>`;
+      } else if (cData && typeof cData.pass1_score === "number" && !hasNum) {
+        challengeChip = `<span class="criterion-challenge-chip">Pass 1: ${cData.pass1_score} → Cleared</span>`;
+      }
+
+      const barPct = hasNum ? Math.max(5, Math.min(100, (scoreVal / 10) * 100)) : 0;
+      const fillClass = scoreVal >= 7.5 ? "fill-green" : scoreVal >= 5.0 ? "fill-amber" : "";
+
+      const isDisputing = state.disputingCriterionKey === c.key;
+      const disputeFormHtml = isDisputing
+        ? `
+          <form class="criterion-dispute-form" data-submit-dispute="${escapeHtml(c.key)}">
+            <textarea name="note" rows="2" required placeholder="State what Ember missed or substituted on '${escapeHtml(c.label)}' (writes an active drift_correction guardrail at 0 tokens)…"></textarea>
+            <div class="spec-inline-btns">
+              <button type="button" class="btn btn-secondary btn-sm" data-cancel-dispute>Cancel</button>
+              <button type="submit" class="btn btn-secondary btn-sm" data-dispute-mode="save">Save Guardrail (0 tok)</button>
+              <button type="submit" class="btn btn-primary btn-sm" data-dispute-mode="rescore" ${!emberOk || state.verdictRunning ? "disabled" : ""}>Save &amp; Re-score →</button>
+            </div>
+          </form>
+        `
+        : "";
+
+      const discussPrompt = hasNum
+        ? `Regarding criterion '${c.label}' (scored ${cData.score}/10): `
+        : `Regarding criterion '${c.label}' (currently unscored): `;
+
+      return `
+        <article class="criterion-row-card ${hasNum ? "" : "unscored"}">
+          <div class="criterion-row-head">
+            <span class="criterion-row-title">${escapeHtml(c.label)}</span>
+            <span class="criterion-row-score">${escapeHtml(ratingText)}</span>
+          </div>
+          <div class="criterion-bar-wrap">
+            <div class="criterion-bar-track">
+              <div class="criterion-bar-fill ${fillClass}" style="width: ${barPct}%"></div>
+            </div>
+            <span class="criterion-bar-meta">${escapeHtml(ptsNote)}</span>
+          </div>
+          ${challengeChip ? `<div>${challengeChip}</div>` : ""}
+          ${cData && cData.rationale ? `<p class="criterion-row-prose">${escapeHtml(cData.rationale)}</p>` : ""}
+          ${cData && cData.challenge_note ? `<div class="criterion-row-challenge"><strong>Skeptical Challenge:</strong> ${escapeHtml(cData.challenge_note)}</div>` : ""}
+          <div class="criterion-row-footer">
+            <button type="button" class="btn-ghost" data-open-dispute="${escapeHtml(c.key)}">⚑ Dispute Score</button>
+            <button type="button" class="btn-ghost" data-discuss-topic="${escapeHtml(discussPrompt)}">Discuss in Chat →</button>
+          </div>
+          ${disputeFormHtml}
+        </article>
+      `;
+    }).join("");
+
+    // Bridge 1: Patents
+    const patRep = reports.patents;
+    const patPayload = (patRep && patRep.payload) || {};
+    const patCards = comparisons.patent || [];
+    const patCloseness = patPayload.overall_closeness || (patRep ? "reviewed" : "unknown");
+    const patTakeaway = patRep && patRep.summary_text
+      ? patRep.summary_text.slice(0, 180) + (patRep.summary_text.length > 180 ? "…" : "")
+      : "Not checked yet. Compare your mechanism against public Google Patents.";
+
+    // Bridge 2: Market
+    const mktRep = reports.market_bloat;
+    const mktPayload = (mktRep && mktRep.payload) || {};
+    const prodCards = comparisons.product || [];
+    const mktTag = mktPayload.verdict_tag || (mktRep ? "reviewed" : "unknown");
+    const mktTakeaway = mktPayload.headline_takeaway || (mktRep && mktRep.summary_text ? mktRep.summary_text.slice(0, 180) + "…" : "Not checked yet. Discover real competitor products via web search.");
+
+    // Bridge 3: Ease & Troubles
+    const easeRep = reports.ease_and_troubles;
+    const easePayload = (easeRep && easeRep.payload) || {};
+    const routesCount = (easePayload.realistic_paths_to_market || []).length;
+    const troublesCount = (easePayload.likely_troubles || []).length;
+    const easeDiff = easePayload.difficulty_level || (easeRep ? "reviewed" : "unknown");
+    const easeTakeaway = easePayload.build_and_manufacturing
+      ? easePayload.build_and_manufacturing.slice(0, 180) + (easePayload.build_and_manufacturing.length > 180 ? "…" : "")
+      : "Not evaluated yet. Examines build difficulty, commercial routes, and engineering traps.";
+
+    // Bridge 4: Buyer Demand
+    const whoRep = reports.who_needs_it;
+    const whoPayload = (whoRep && whoRep.payload) || {};
+    const demandSig = whoPayload.demand_signal_strength || (whoRep ? "reviewed" : "unknown");
+    const whoTakeaway = whoPayload.target_buyer_reality
+      ? whoPayload.target_buyer_reality.slice(0, 180) + (whoPayload.target_buyer_reality.length > 180 ? "…" : "")
+      : "Not evaluated yet. Identifies real target buyer, adoption hurdles, and price signals.";
+
+    container.innerHTML = `
+      <!-- Hero Verdict Card -->
+      <section class="score-hero-card">
+        <div class="score-hero-grid">
+          <div class="score-dial-box ${ass.is_preliminary ? "prelim" : ""}">
+            <div class="score-dial-big">${ass.potential_score != null ? Math.round(ass.potential_score) : "—"}</div>
+            <div class="score-dial-label">Potential Score</div>
+            <div class="score-dial-conf">${confPct}% CONFIDENCE (${escapeHtml(confBand)})</div>
+          </div>
+          <div class="score-hero-details">
+            <div class="score-badges-row">
+              ${_verdictLabelBadge(ass.verdict_label)}
+              ${
+                ass.is_preliminary
+                  ? `<span class="badge badge-prelim">Preliminary (&lt;75% Evidence)</span>`
+                  : `<span class="badge badge-confirmed">High-Confidence Score</span>`
+              }
+              <span class="turn-pill">Spec v${escapeHtml(ass.spec_version)}</span>
+              ${deltaBadgeHtml}
+            </div>
+            ${
+              assMeta.pursuit_summary
+                ? `<p class="score-hero-prose">${escapeHtml(assMeta.pursuit_summary)}</p>`
+                : ""
+            }
+            ${
+              assMeta.audit_summary
+                ? `
+                  <div class="score-challenge-box">
+                    <span>🛡️</span>
+                    <div><strong>Skeptical Challenge Pass:</strong> ${escapeHtml(assMeta.audit_summary)}</div>
+                  </div>
+                `
+                : ""
+            }
+            <div class="score-hero-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-run-step="score" ${!emberOk || state.verdictRunning ? "disabled" : ""}>↻ Re-score &amp; Challenge</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding the overall viability verdict score: ">Discuss in Chat →</button>
+              <button type="button" class="btn btn-primary btn-sm" data-goto-evidence="all">Explore Evidence Deep Dive →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4 Core Decision Pillars -->
+      <section class="pillars-card">
+        <div class="section-eyebrow-head">
+          <div>
+            <div class="eyebrow">DECISION MATRIX</div>
+            <h3>4 Core Decision Pillars</h3>
+          </div>
+        </div>
+        <div class="pillars-grid-4">
+          <div class="pillar-box pillar-advantage">
+            <div class="pillar-head"><span>🌟</span><span>Strongest Advantage</span></div>
+            <p>${escapeHtml(ass.strongest_attribute || "—")}</p>
+          </div>
+          <div class="pillar-box pillar-risk">
+            <div class="pillar-head"><span>⚠️</span><span>Biggest Risk / Dealbreaker</span></div>
+            <p>${escapeHtml(ass.biggest_risk || "—")}</p>
+          </div>
+          <div class="pillar-box pillar-unknown">
+            <div class="pillar-head"><span>❓</span><span>Critical Unknown</span></div>
+            <p>${escapeHtml(ass.critical_unknown || "—")}</p>
+          </div>
+          <div class="pillar-box pillar-action">
+            <div class="pillar-head"><span>🎯</span><span>Best Next Action</span></div>
+            <p>${escapeHtml(ass.next_action || "—")}</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 8-Criteria Scorecard -->
+      <section class="scorecard-card">
+        <div class="section-eyebrow-head">
+          <div>
+            <div class="eyebrow">WEIGHTED EVALUATION</div>
+            <h3>8-Pillar Scorecard (Pass 1 vs. Skeptical Challenge)</h3>
+          </div>
+          <div class="criteria-filter-pills" role="tablist" aria-label="Criteria filter">
+            <button type="button" class="criteria-filter-btn ${cFilter === "all" ? "active" : ""}" data-criteria-filter="all">All (8)</button>
+            <button type="button" class="criteria-filter-btn ${cFilter === "scored" ? "active" : ""}" data-criteria-filter="scored">Scored</button>
+            <button type="button" class="criteria-filter-btn ${cFilter === "unscored" ? "active" : ""}" data-criteria-filter="unscored">Unscored</button>
+          </div>
+        </div>
+        <div class="criteria-rows-list">${criteriaRowsHtml}</div>
+      </section>
+
+      <!-- Evidence at a Glance (4 Bridges to Deep Dive) -->
+      <section class="evidence-bridges-card">
+        <div class="section-eyebrow-head">
+          <div>
+            <div class="eyebrow">SOURCED RESEARCH · CLICK TO INSPECT</div>
+            <h3>Evidence at a Glance</h3>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" data-goto-evidence="all">View All Evidence (4 Sections) →</button>
+        </div>
+        <div class="evidence-bridges-grid">
+          <!-- Bridge 1: Patents -->
+          <article class="bridge-card">
+            <div class="bridge-card-head">
+              <div class="bridge-title-group"><span>🔍</span><span>Google Patents</span></div>
+              ${_closenessBadge(patCloseness)}
+            </div>
+            <div style="font-size:11.5px;color:var(--ink-muted);font-weight:600">${patCards.length} patent record${patCards.length === 1 ? "" : "s"} analyzed</div>
+            <p class="bridge-card-prose">${escapeHtml(patTakeaway)}</p>
+            <div class="bridge-card-action">
+              <button type="button" class="bridge-jump-btn" data-goto-evidence="patents">Explore Patent Records (${patCards.length}) →</button>
+            </div>
+          </article>
+
+          <!-- Bridge 2: Market -->
+          <article class="bridge-card">
+            <div class="bridge-card-head">
+              <div class="bridge-title-group"><span>🛒</span><span>Market &amp; Competitors</span></div>
+              ${_marketTagBadge(mktTag)}
+            </div>
+            <div style="font-size:11.5px;color:var(--ink-muted);font-weight:600">${prodCards.length} verified competitor URL${prodCards.length === 1 ? "" : "s"}</div>
+            <p class="bridge-card-prose">${escapeHtml(mktTakeaway)}</p>
+            <div class="bridge-card-action">
+              <button type="button" class="bridge-jump-btn" data-goto-evidence="market_bloat">Explore Competitor Products (${prodCards.length}) →</button>
+            </div>
+          </article>
+
+          <!-- Bridge 3: Ease & Troubles -->
+          <article class="bridge-card">
+            <div class="bridge-card-head">
+              <div class="bridge-title-group"><span>⚙️</span><span>Manufacturing &amp; Build</span></div>
+              ${_difficultyBadge(easeDiff)}
+            </div>
+            <div style="font-size:11.5px;color:var(--ink-muted);font-weight:600">${routesCount} route${routesCount === 1 ? "" : "s"} · ${troublesCount} trouble spot${troublesCount === 1 ? "" : "s"}</div>
+            <p class="bridge-card-prose">${escapeHtml(easeTakeaway)}</p>
+            <div class="bridge-card-action">
+              <button type="button" class="bridge-jump-btn" data-goto-evidence="ease_and_troubles">Explore Build Troubles →</button>
+            </div>
+          </article>
+
+          <!-- Bridge 4: Target Buyer -->
+          <article class="bridge-card">
+            <div class="bridge-card-head">
+              <div class="bridge-title-group"><span>🎯</span><span>Target Buyer Reality</span></div>
+              ${_demandBadge(demandSig)}
+            </div>
+            <div style="font-size:11.5px;color:var(--ink-muted);font-weight:600">Switching friction &amp; spend signals</div>
+            <p class="bridge-card-prose">${escapeHtml(whoTakeaway)}</p>
+            <div class="bridge-card-action">
+              <button type="button" class="bridge-jump-btn" data-goto-evidence="who_needs_it">Explore Buyer Demand Reality →</button>
+            </div>
+          </article>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderEvidenceView(detail, emberOk, patentOk) {
     const inv = detail.invention;
     const pill = $("verdict-patent-pill");
     const pUsage = detail.patent_usage || {};
@@ -1848,7 +2310,7 @@
       }
     }
 
-    // 5-Step Progress Bar
+    // 5-Step Progress Stepper
     const stepperEl = $("verdict-stepper");
     if (stepperEl) {
       stepperEl.innerHTML = VERDICT_STEPS_META.map((sm) => {
@@ -1881,227 +2343,18 @@
       }).join("");
     }
 
-    // --- CARD 1: Overall Verdict & Challenged Potential Score ---
-    const assMeta = (ass && ass.criteria && ass.criteria._meta) || {};
-    const confPct = ass ? Math.round(Number(ass.confidence || 0) * 100) : 0;
-    const confBand = assMeta.confidence_band
-      ? String(assMeta.confidence_band).toUpperCase()
-      : confPct >= 75
-      ? "HIGH"
-      : confPct >= 40
-      ? "MEDIUM"
-      : "LOW";
+    // Update section filter nav pills
+    const curSec = state.evidenceSection || "all";
+    document.querySelectorAll(".evidence-nav-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-evidence-section") === curSec);
+    });
 
-    let deltaBadgeHtml = "";
-    if (ass && ass.previous_score != null && ass.potential_score != null) {
-      const diff = Math.round((Number(ass.potential_score) - Number(ass.previous_score)) * 10) / 10;
-      const arrow = diff > 0 ? "▲ +" : diff < 0 ? "▼ " : "● ";
-      const movedTxt = ass.moved_criterion ? ` · ${ass.moved_criterion}` : "";
-      deltaBadgeHtml = `<span class="turn-pill accent">${escapeHtml(`${arrow}${diff} from ${Math.round(ass.previous_score)}${movedTxt}`)}</span>`;
-    }
+    const pCountEl = $("nav-count-patents");
+    if (pCountEl) pCountEl.textContent = String(comparisons.patent ? comparisons.patent.length : 0);
+    const mCountEl = $("nav-count-market");
+    if (mCountEl) mCountEl.textContent = String(comparisons.product ? comparisons.product.length : 0);
 
-    const criteriaCells = CRITERIA_META.map((c) => {
-      const cData = ass && ass.criteria && ass.criteria[c.key];
-      const hasNum = cData && typeof cData.score === "number";
-      const ratingVal = hasNum ? `${cData.score} / 10` : "Unknown (blank)";
-      const ptsNote =
-        hasNum && cData.points != null
-          ? `${Number(cData.points).toFixed(1)} / ${c.weight} pts`
-          : `Max weight: ${c.weight} pts`;
-
-      let challengeChip = "";
-      if (cData && typeof cData.pass1_score === "number" && hasNum && cData.pass1_score !== cData.score) {
-        challengeChip = `<span class="criterion-challenge-chip">Pass 1: ${cData.pass1_score} → Challenged: ${cData.score}</span>`;
-      } else if (cData && typeof cData.pass1_score === "number" && !hasNum) {
-        challengeChip = `<span class="criterion-challenge-chip">Pass 1: ${cData.pass1_score} → Cleared</span>`;
-      }
-
-      const isDisputing = state.disputingCriterionKey === c.key;
-      const disputeFormHtml = isDisputing
-        ? `
-          <form class="criterion-dispute-form" data-submit-dispute="${escapeHtml(c.key)}">
-            <textarea name="note" rows="2" required placeholder="State what Ember missed or substituted on '${escapeHtml(c.label)}' (writes an active drift_correction guardrail at 0 tokens)…"></textarea>
-            <div class="spec-inline-btns">
-              <button type="button" class="btn btn-secondary btn-sm" data-cancel-dispute>Cancel</button>
-              <button type="submit" class="btn btn-secondary btn-sm" data-dispute-mode="save">Save Guardrail (0 tok)</button>
-              <button type="submit" class="btn btn-primary btn-sm" data-dispute-mode="rescore" ${!emberOk || state.verdictRunning ? "disabled" : ""}>Save &amp; Re-score →</button>
-            </div>
-          </form>
-        `
-        : "";
-
-      const discussPrompt = hasNum
-        ? `Regarding criterion '${c.label}' (scored ${cData.score}/10): `
-        : `Regarding criterion '${c.label}' (currently unscored): `;
-
-      return `
-        <div class="criterion-box ${hasNum ? "" : "unscored"}">
-          <div class="criterion-top">
-            <span>${escapeHtml(c.label)}</span>
-            <span class="criterion-score">${escapeHtml(ratingVal)}</span>
-          </div>
-          <div class="criterion-meta-line">
-            <span>${escapeHtml(ptsNote)}</span>
-            ${challengeChip}
-          </div>
-          ${cData && cData.rationale ? `<p class="criterion-rationale">${escapeHtml(cData.rationale)}</p>` : ""}
-          ${cData && cData.challenge_note ? `<p class="criterion-challenge-note">Challenge Pass: ${escapeHtml(cData.challenge_note)}</p>` : ""}
-          <div class="criterion-actions">
-            <button type="button" class="btn-ghost" data-open-dispute="${escapeHtml(c.key)}">⚑ Dispute Score</button>
-            <button type="button" class="btn-ghost" data-discuss-topic="${escapeHtml(discussPrompt)}">Discuss in Chat →</button>
-          </div>
-          ${disputeFormHtml}
-        </div>
-      `;
-    }).join("");
-
-    const overallBody = ass
-      ? `
-        <div class="verdict-hero">
-          <div class="verdict-score-dial ${ass.is_preliminary ? "prelim" : ""}">
-            <div class="verdict-score-big">${ass.potential_score != null ? Math.round(ass.potential_score) : "—"}</div>
-            <div class="verdict-score-sub">${confPct}% CONFIDENCE (${escapeHtml(confBand)})</div>
-          </div>
-          <div class="verdict-hero-copy">
-            <div class="verdict-badges-row">
-              ${_verdictLabelBadge(ass.verdict_label)}
-              ${
-                ass.is_preliminary
-                  ? `<span class="badge badge-prelim">Preliminary (&lt;75% Evidence)</span>`
-                  : `<span class="badge badge-confirmed">Comparable High-Confidence Score</span>`
-              }
-              <span class="turn-pill">Spec v${escapeHtml(ass.spec_version)}</span>
-              ${deltaBadgeHtml}
-            </div>
-            ${
-              assMeta.pursuit_summary
-                ? `<p class="verdict-summary-prose">${escapeHtml(assMeta.pursuit_summary)}</p>`
-                : ""
-            }
-            ${
-              assMeta.audit_summary
-                ? `<div class="verdict-audit-note"><strong>Skeptical Challenge Pass:</strong> ${escapeHtml(assMeta.audit_summary)}</div>`
-                : ""
-            }
-          </div>
-        </div>
-
-        <div class="verdict-pillars-grid">
-          <div class="verdict-pillar">
-            <span class="verdict-pillar-label">Strongest Advantage</span>
-            <p>${escapeHtml(ass.strongest_attribute || "—")}</p>
-          </div>
-          <div class="verdict-pillar">
-            <span class="verdict-pillar-label">Biggest Risk / Dealbreaker</span>
-            <p>${escapeHtml(ass.biggest_risk || "—")}</p>
-          </div>
-          <div class="verdict-pillar">
-            <span class="verdict-pillar-label">Critical Unknown</span>
-            <p>${escapeHtml(ass.critical_unknown || "—")}</p>
-          </div>
-          <div class="verdict-pillar">
-            <span class="verdict-pillar-label">Best Next Action</span>
-            <p>${escapeHtml(ass.next_action || "—")}</p>
-          </div>
-        </div>
-      `
-      : `<p class="verdict-empty-note">${
-          emberOk
-            ? "No viability assessment has run yet for this invention. Lock your Spec in Define & Show, then click Run Viability Investigation above."
-            : "Configure MODEL_API_KEY in .env to run the two-pass Challenged Viability Assessment."
-        }</p>`;
-
-    // --- CARD 2: Real Need vs. Market Bloat ---
-    const mktRep = reports.market_bloat;
-    const mktPayload = (mktRep && mktRep.payload) || {};
-    const productCards = comparisons.product || [];
-
-    const productShelfHtml =
-      productCards.length > 0
-        ? `
-          <div class="evidence-shelf">
-            ${productCards
-              .map((pc) => {
-                const ev = pc.evidence || {};
-                const url = ev.url || pc.external_id_or_url || "";
-                const isInventor = ev.source === "inventor";
-                const priceTxt = ev.price_signal && ev.price_signal !== "unknown" ? ev.price_signal : "Price unknown";
-                const revTxt = ev.review_signal && ev.review_signal !== "unknown" ? ev.review_signal : "Reviews unknown";
-                return `
-                  <article class="evidence-card">
-                    <div class="evidence-card-top">
-                      <div>
-                        <div class="evidence-title">${escapeHtml(pc.title || url)}</div>
-                        <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">
-                          ${_overlapKindBadge(ev.overlap_kind)}
-                          <span class="turn-pill">${isInventor ? "Inventor URL" : "Verified web_search"}</span>
-                        </div>
-                      </div>
-                      <button type="button" class="btn-ghost" data-remove-competitor="${escapeHtml(pc.id)}" title="Remove competitor URL">✕ Remove</button>
-                    </div>
-                    ${
-                      url
-                        ? `<a class="evidence-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)} ↗</a>`
-                        : ""
-                    }
-                    <div style="font-size:12px;color:var(--ink-muted)"><strong>Price:</strong> ${escapeHtml(priceTxt)} · <strong>Activity:</strong> ${escapeHtml(revTxt)}</div>
-                    ${pc.shared_function ? `<div><strong>Shared job:</strong> ${escapeHtml(pc.shared_function)}</div>` : ""}
-                    ${
-                      pc.how_invention_differs
-                        ? `<div class="evidence-fork"><strong>How your invention differs:</strong> ${escapeHtml(pc.how_invention_differs)}</div>`
-                        : ""
-                    }
-                  </article>
-                `;
-              })
-              .join("")}
-          </div>
-        `
-        : `<p class="verdict-empty-note" style="margin-top:10px">Zero verified competitor product URLs stored yet. Unsourced model recollections are strictly discarded.</p>`;
-
-    const mktBodyHtml =
-      mktRep && mktRep.summary_text
-        ? `
-          <div class="verdict-prose-group">
-            <div class="verdict-badges-row">
-              ${_marketTagBadge(mktPayload.verdict_tag)}
-              ${
-                mktPayload.web_search_calls != null
-                  ? `<span class="turn-pill">${Number(mktPayload.web_search_calls)} Ember web_search call${Number(mktPayload.web_search_calls) === 1 ? "" : "s"}</span>`
-                  : ""
-              }
-              <span class="turn-pill">${productCards.length} verified URL${productCards.length === 1 ? "" : "s"}</span>
-              ${
-                mktPayload.discarded_unverified_count > 0
-                  ? `<span class="turn-pill">${Number(mktPayload.discarded_unverified_count)} unverified URL${Number(mktPayload.discarded_unverified_count) === 1 ? "" : "s"} discarded</span>`
-                  : ""
-              }
-            </div>
-            ${
-              mktPayload.headline_takeaway
-                ? `<p style="margin:2px 0 0;font-weight:700;font-size:15px">${escapeHtml(mktPayload.headline_takeaway)}</p>`
-                : ""
-            }
-            ${
-              mktPayload.bloat_vs_need_verdict
-                ? `<div class="verdict-subblock"><h4>Bloat vs. Meaningful Need Verdict</h4><p>${escapeHtml(mktPayload.bloat_vs_need_verdict)}</p></div>`
-                : `<div class="verdict-subblock"><p>${escapeHtml(mktRep.summary_text)}</p></div>`
-            }
-            ${
-              mktPayload.functional_overlap_analysis
-                ? `<div class="verdict-subblock"><h4>Functional Overlap vs. Superficial Lookalikes</h4><p>${escapeHtml(mktPayload.functional_overlap_analysis)}</p></div>`
-                : ""
-            }
-          </div>
-          ${productShelfHtml}
-          ${_renderConceptLockFoot(mktPayload)}
-        `
-        : `
-          <p class="verdict-empty-note">Not checked yet. Add known competitor URLs below or run the Viability Investigation so Ember searches the live web.</p>
-          ${productCards.length > 0 ? productShelfHtml : ""}
-        `;
-
-    // --- CARD 3: Patent Closeness (Google Patents via SerpApi) ---
+    // Section 1: Patents
     const patRep = reports.patents;
     const patPayload = (patRep && patRep.payload) || {};
     const patentCards = comparisons.patent || [];
@@ -2204,7 +2457,97 @@
           ${customPatentQueryHtml}
         `;
 
-    // --- CARD 4: Ease of Bringing to Market & Likely Troubles ---
+    // Section 2: Market Bloat
+    const mktRep = reports.market_bloat;
+    const mktPayload = (mktRep && mktRep.payload) || {};
+    const productCards = comparisons.product || [];
+
+    const productShelfHtml =
+      productCards.length > 0
+        ? `
+          <div class="evidence-shelf">
+            ${productCards
+              .map((pc) => {
+                const ev = pc.evidence || {};
+                const url = ev.url || pc.external_id_or_url || "";
+                const isInventor = ev.source === "inventor";
+                const priceTxt = ev.price_signal && ev.price_signal !== "unknown" ? ev.price_signal : "Price unknown";
+                const revTxt = ev.review_signal && ev.review_signal !== "unknown" ? ev.review_signal : "Reviews unknown";
+                return `
+                  <article class="evidence-card">
+                    <div class="evidence-card-top">
+                      <div>
+                        <div class="evidence-title">${escapeHtml(pc.title || url)}</div>
+                        <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap">
+                          ${_overlapKindBadge(ev.overlap_kind)}
+                          <span class="turn-pill">${isInventor ? "Inventor URL" : "Verified web_search"}</span>
+                        </div>
+                      </div>
+                      <button type="button" class="btn-ghost" data-remove-competitor="${escapeHtml(pc.id)}" title="Remove competitor URL">✕ Remove</button>
+                    </div>
+                    ${
+                      url
+                        ? `<a class="evidence-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)} ↗</a>`
+                        : ""
+                    }
+                    <div style="font-size:12px;color:var(--ink-muted)"><strong>Price:</strong> ${escapeHtml(priceTxt)} · <strong>Activity:</strong> ${escapeHtml(revTxt)}</div>
+                    ${pc.shared_function ? `<div><strong>Shared job:</strong> ${escapeHtml(pc.shared_function)}</div>` : ""}
+                    ${
+                      pc.how_invention_differs
+                        ? `<div class="evidence-fork"><strong>How your invention differs:</strong> ${escapeHtml(pc.how_invention_differs)}</div>`
+                        : ""
+                    }
+                  </article>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+        : `<p class="verdict-empty-note" style="margin-top:10px">Zero verified competitor product URLs stored yet. Unsourced model recollections are strictly discarded.</p>`;
+
+    const mktBodyHtml =
+      mktRep && mktRep.summary_text
+        ? `
+          <div class="verdict-prose-group">
+            <div class="verdict-badges-row">
+              ${_marketTagBadge(mktPayload.verdict_tag)}
+              ${
+                mktPayload.web_search_calls != null
+                  ? `<span class="turn-pill">${Number(mktPayload.web_search_calls)} Ember web_search call${Number(mktPayload.web_search_calls) === 1 ? "" : "s"}</span>`
+                  : ""
+              }
+              <span class="turn-pill">${productCards.length} verified URL${productCards.length === 1 ? "" : "s"}</span>
+              ${
+                mktPayload.discarded_unverified_count > 0
+                  ? `<span class="turn-pill">${Number(mktPayload.discarded_unverified_count)} unverified URL${Number(mktPayload.discarded_unverified_count) === 1 ? "" : "s"} discarded</span>`
+                  : ""
+              }
+            </div>
+            ${
+              mktPayload.headline_takeaway
+                ? `<p style="margin:2px 0 0;font-weight:700;font-size:15px">${escapeHtml(mktPayload.headline_takeaway)}</p>`
+                : ""
+            }
+            ${
+              mktPayload.bloat_vs_need_verdict
+                ? `<div class="verdict-subblock"><h4>Bloat vs. Meaningful Need Verdict</h4><p>${escapeHtml(mktPayload.bloat_vs_need_verdict)}</p></div>`
+                : `<div class="verdict-subblock"><p>${escapeHtml(mktRep.summary_text)}</p></div>`
+            }
+            ${
+              mktPayload.functional_overlap_analysis
+                ? `<div class="verdict-subblock"><h4>Functional Overlap vs. Superficial Lookalikes</h4><p>${escapeHtml(mktPayload.functional_overlap_analysis)}</p></div>`
+                : ""
+            }
+          </div>
+          ${productShelfHtml}
+          ${_renderConceptLockFoot(mktPayload)}
+        `
+        : `
+          <p class="verdict-empty-note">Not checked yet. Add known competitor URLs below or run the Viability Investigation so Ember searches the live web.</p>
+          ${productCards.length > 0 ? productShelfHtml : ""}
+        `;
+
+    // Section 3: Ease & Troubles
     const easeRep = reports.ease_and_troubles;
     const easePayload = (easeRep && easeRep.payload) || {};
     const marketPaths = Array.isArray(easePayload.realistic_paths_to_market) ? easePayload.realistic_paths_to_market : [];
@@ -2279,7 +2622,7 @@
         `
         : `<p class="verdict-empty-note">Not checked yet — evaluates build tolerances, realistic commercialization paths, and engineering traps for your confirmed mechanism.</p>`;
 
-    // --- CARD 5: Who Actually Needs It & Demand Reality ---
+    // Section 4: Who Needs It
     const whoRep = reports.who_needs_it;
     const whoPayload = (whoRep && whoRep.payload) || {};
 
@@ -2312,29 +2655,34 @@
 
     const stepBtnDisabled = !emberOk || state.verdictRunning || state.listRunnerActive ? "disabled" : "";
 
-    $("verdict-stack").innerHTML = `
-      <section class="verdict-card ${activeStep === "score" ? "is-running" : ""}">
+    const showAll = curSec === "all";
+    const showPatents = showAll || curSec === "patents";
+    const showMarket = showAll || curSec === "market_bloat";
+    const showEase = showAll || curSec === "ease_and_troubles";
+    const showWho = showAll || curSec === "who_needs_it";
+
+    const stackHtml = `
+      <section class="verdict-card ${activeStep === "patents" ? "is-running" : ""} ${showPatents ? "" : "hidden"}" data-evidence-card="patents">
         <div class="verdict-card-head">
           <div>
-            <h3>1. Overall Verdict &amp; Challenged Potential Score</h3>
-            <span class="panel-sub">Two-pass <code>muse-ember-1.0</code> scoring + Skeptical Challenge Pass · Calculated deterministically in Python</span>
+            <h3>🔍 Google Patents Closeness</h3>
+            <span class="panel-sub">Published patent records compared against your Confirmed Spec with public Google Patents links</span>
           </div>
           <div class="verdict-head-actions">
-            <button type="button" class="btn btn-secondary btn-sm" data-run-step="score" ${stepBtnDisabled}>${
-              activeStep === "score" ? "Scoring &amp; Challenging…" : "↻ Re-score &amp; Challenge"
+            <button type="button" class="btn-ghost" data-toggle-patent-query>Custom Query</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-run-step="patents" ${stepBtnDisabled}>${
+              activeStep === "patents" ? "Checking Patents…" : "↻ Refresh Patents"
             }</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding the overall viability verdict: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding patent closeness: ">Discuss in Chat →</button>
           </div>
         </div>
-        ${overallBody}
-        <div class="criteria-grid">${criteriaCells}</div>
-        ${assMeta.concept_lock ? _renderConceptLockFoot(assMeta) : ""}
+        ${patBodyHtml}
       </section>
 
-      <section class="verdict-card ${activeStep === "market_bloat" ? "is-running" : ""}">
+      <section class="verdict-card ${activeStep === "market_bloat" ? "is-running" : ""} ${showMarket ? "" : "hidden"}" data-evidence-card="market_bloat">
         <div class="verdict-card-head">
           <div>
-            <h3>2. Real Need vs. Market Bloat</h3>
+            <h3>🛒 Real Need vs. Market Bloat</h3>
             <span class="panel-sub">Ember <code>web_search</code> + your URLs · Unsourced URLs discarded · Separates functional overlap from lookalikes</span>
           </div>
           <div class="verdict-head-actions">
@@ -2352,27 +2700,10 @@
         </form>
       </section>
 
-      <section class="verdict-card ${activeStep === "patents" ? "is-running" : ""}">
+      <section class="verdict-card ${activeStep === "ease_and_troubles" ? "is-running" : ""} ${showEase ? "" : "hidden"}" data-evidence-card="ease_and_troubles">
         <div class="verdict-card-head">
           <div>
-            <h3>3. Patent Closeness (Google Patents / SerpApi)</h3>
-            <span class="panel-sub">Published patent records compared against your Confirmed Spec with public Google Patents links</span>
-          </div>
-          <div class="verdict-head-actions">
-            <button type="button" class="btn-ghost" data-toggle-patent-query>Custom Query</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-run-step="patents" ${stepBtnDisabled}>${
-              activeStep === "patents" ? "Checking Patents…" : "↻ Refresh Patents"
-            }</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding patent closeness: ">Discuss in Chat →</button>
-          </div>
-        </div>
-        ${patBodyHtml}
-      </section>
-
-      <section class="verdict-card ${activeStep === "ease_and_troubles" ? "is-running" : ""}">
-        <div class="verdict-card-head">
-          <div>
-            <h3>4. Ease of Bringing to Market &amp; Likely Troubles</h3>
+            <h3>⚙️ Ease of Bringing to Market &amp; Likely Troubles</h3>
             <span class="panel-sub">Build difficulty of your drawn mechanism, realistic market routes, and concrete engineering/cost traps</span>
           </div>
           <div class="verdict-head-actions">
@@ -2385,10 +2716,10 @@
         ${easeBodyHtml}
       </section>
 
-      <section class="verdict-card ${activeStep === "who_needs_it" ? "is-running" : ""}">
+      <section class="verdict-card ${activeStep === "who_needs_it" ? "is-running" : ""} ${showWho ? "" : "hidden"}" data-evidence-card="who_needs_it">
         <div class="verdict-card-head">
           <div>
-            <h3>5. Who Actually Needs It &amp; Demand Reality</h3>
+            <h3>🎯 Who Actually Needs It &amp; Demand Reality</h3>
             <span class="panel-sub">Target buyer locked to your spec, adoption friction, and directional demand signals</span>
           </div>
           <div class="verdict-head-actions">
@@ -2401,6 +2732,9 @@
         ${whoBodyHtml}
       </section>
     `;
+
+    const stackEl = $("verdict-stack");
+    if (stackEl) stackEl.innerHTML = stackHtml;
   }
 
   function renderSettingsScreen() {
@@ -2617,6 +2951,77 @@
         return;
       }
 
+      // Workspace focus mode toggle in Define & Show
+      const modeBtn = e.target.closest("[data-define-mode]");
+      if (modeBtn) {
+        state.defineMode = modeBtn.getAttribute("data-define-mode") || "split";
+        renderDefineMode(state.activeDetail);
+        return;
+      }
+
+      if (e.target.closest("#studio-quick-expand-btn")) {
+        state.defineMode = "studio";
+        renderDefineMode(state.activeDetail);
+        return;
+      }
+
+      if (e.target.closest("#studio-quick-rec-btn")) {
+        state.defineMode = "studio";
+        renderDefineMode(state.activeDetail);
+        setTimeout(() => {
+          const recBtn = $("studio-record-btn");
+          if (recBtn && !recBtn.disabled) recBtn.click();
+        }, 60);
+        return;
+      }
+
+      // Spec block category filter tabs
+      const specFilterBtn = e.target.closest("[data-spec-filter]");
+      if (specFilterBtn) {
+        state.specFilter = specFilterBtn.getAttribute("data-spec-filter") || "all";
+        renderSpecPanel(state.activeDetail);
+        return;
+      }
+
+      // Score criteria filter tabs
+      const critFilterBtn = e.target.closest("[data-criteria-filter]");
+      if (critFilterBtn) {
+        state.criteriaFilter = critFilterBtn.getAttribute("data-criteria-filter") || "all";
+        const rt = state.runtime || {};
+        renderScoreView(state.activeDetail, Boolean(rt.ember && rt.ember.api_key_configured));
+        return;
+      }
+
+      // Evidence section filter tabs
+      const evSecBtn = e.target.closest("[data-evidence-section]");
+      if (evSecBtn) {
+        state.evidenceSection = evSecBtn.getAttribute("data-evidence-section") || "all";
+        const rt = state.runtime || {};
+        renderEvidenceView(
+          state.activeDetail,
+          Boolean(rt.ember && rt.ember.api_key_configured),
+          Boolean(rt.patent && rt.patent.api_key_configured)
+        );
+        return;
+      }
+
+      // Bridges from Score view into Evidence Deep Dive
+      const gotoEvBtn = e.target.closest("[data-goto-evidence]");
+      if (gotoEvBtn && state.activeInventionId) {
+        const sec = gotoEvBtn.getAttribute("data-goto-evidence") || "all";
+        state.subview = "evidence";
+        state.evidenceSection = sec;
+        navigateHash(`#/inventions/${state.activeInventionId}/evidence`);
+        return;
+      }
+
+      // Back to Score view from Evidence
+      if (e.target.closest("#goto-score-btn") && state.activeInventionId) {
+        state.subview = "score";
+        navigateHash(`#/inventions/${state.activeInventionId}/score`);
+        return;
+      }
+
       // Spec inline actions
       const openAdd = e.target.closest("[data-open-add]");
       if (openAdd) {
@@ -2738,11 +3143,25 @@
       }
     });
 
-    $("goto-verdict-btn").addEventListener("click", () => {
-      if (state.activeInventionId) {
-        navigateHash(`#/inventions/${state.activeInventionId}/verdict`);
-      }
-    });
+    const gotoVerdictBtn = $("goto-verdict-btn");
+    if (gotoVerdictBtn) {
+      gotoVerdictBtn.addEventListener("click", () => {
+        if (state.activeInventionId) {
+          state.subview = "score";
+          navigateHash(`#/inventions/${state.activeInventionId}/score`);
+        }
+      });
+    }
+
+    const headerScoreBtn = $("inv-header-score");
+    if (headerScoreBtn) {
+      headerScoreBtn.addEventListener("click", () => {
+        if (state.activeInventionId) {
+          state.subview = "score";
+          navigateHash(`#/inventions/${state.activeInventionId}/score`);
+        }
+      });
+    }
 
     $("toggle-studio-body-btn").addEventListener("click", () => {
       state.studioCollapsed = !state.studioCollapsed;
@@ -3443,6 +3862,87 @@
         }
       }
     });
+
+    const scoreRunBtnEl = $("score-run-btn");
+    if (scoreRunBtnEl) {
+      scoreRunBtnEl.addEventListener("click", async () => {
+        await runFullVerdictForActive();
+      });
+    }
+
+    const scorePrelimBtnEl = $("score-prelim-btn");
+    if (scorePrelimBtnEl) {
+      scorePrelimBtnEl.addEventListener("click", async () => {
+        await runSingleVerdictStepForActive("score", { preliminaryOnly: true });
+      });
+    }
+
+    const scoreViewContainer = $("score-view-container");
+    if (scoreViewContainer) {
+      scoreViewContainer.addEventListener("click", async (e) => {
+        const stepBtn = e.target.closest("[data-run-step]");
+        if (stepBtn && state.activeInventionId) {
+          const stepKey = stepBtn.getAttribute("data-run-step");
+          await runSingleVerdictStepForActive(stepKey);
+          return;
+        }
+
+        const openDisp = e.target.closest("[data-open-dispute]");
+        if (openDisp) {
+          const key = openDisp.getAttribute("data-open-dispute");
+          state.disputingCriterionKey = state.disputingCriterionKey === key ? null : key;
+          renderInventionScreen();
+          return;
+        }
+
+        if (e.target.closest("[data-cancel-dispute]")) {
+          state.disputingCriterionKey = null;
+          renderInventionScreen();
+          return;
+        }
+
+        if (e.target.closest("#score-empty-run-btn")) {
+          await runFullVerdictForActive();
+          return;
+        }
+
+        if (e.target.closest("#score-empty-prelim-btn")) {
+          await runSingleVerdictStepForActive("score", { preliminaryOnly: true });
+          return;
+        }
+      });
+
+      scoreViewContainer.addEventListener("submit", async (e) => {
+        const dispForm = e.target.closest("[data-submit-dispute]");
+        if (dispForm && state.activeInventionId) {
+          e.preventDefault();
+          clearError();
+          const criterionKey = dispForm.getAttribute("data-submit-dispute");
+          const noteVal = dispForm.querySelector("[name='note']").value.trim();
+          if (!noteVal) return;
+          const submitter = e.submitter;
+          const mode = (submitter && submitter.getAttribute("data-dispute-mode")) || "save";
+          try {
+            const res = await apiFetch(
+              `/api/inventions/${encodeURIComponent(state.activeInventionId)}/verdict/dispute`,
+              {
+                method: "POST",
+                body: JSON.stringify({ criterion_key: criterionKey, note: noteVal }),
+              }
+            );
+            state.disputingCriterionKey = null;
+            state.activeDetail = res.detail;
+            await refreshBootstrap();
+            renderAll();
+            if (mode === "rescore") {
+              await runSingleVerdictStepForActive("score");
+            }
+          } catch (err) {
+            showError(err.message);
+          }
+        }
+      });
+    }
   }
 
   async function init() {

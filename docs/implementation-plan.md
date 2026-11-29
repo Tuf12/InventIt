@@ -85,7 +85,19 @@ The app starts empty with no seeded sample invention and no mock mode. Submissio
 **Exit gate**
 - Running **Viability Investigation** populates all five `Viability Verdict` cards with working patent and product URLs, honest unknown handling, and verified score/confidence math, and updates the `All inventions` comparison list.
 
-### Phase 5 — Recording polish & hackathon submission
+### Phase 5 — Portfolio Relative Ranking & Cross-Invention Strategy
+
+**Target: December 1.**
+
+- Deterministic zero-token dossier capsule builder extracting compact summary briefs (~150–200 tokens per invention) from SQLite (`spec_entries`, `comparison_cards`, `verdict_reports`, `assessments`).
+- Neighborhood & cohort calibration engine: compare items in score bands (±7 points) or user cohorts, sending dossiers to `muse-ember-1.0` to adjust relative rank based on execution friction (tooling, FCC/regulatory, patent congestion, incumbent moats) without overwriting objective criteria scores.
+- Portfolio Strategy Advisor chat endpoint on `POST /v1/responses` with `muse-ember-1.0`: macro-level questions (*"I have $3,000 and 10 hours a week, which of my 3 vetted ideas should I build first?"*) under strict token limits (<1,500 input tokens).
+- UI additions on `All Inventions`: toggle between Card Grid and Stack-Rank Leaderboard (rank deltas, patent freedom, build complexity, market crowding, top advantage vs. primary risk), plus interactive Portfolio Advisor drawer.
+
+**Exit gate**
+- Comparing two scored inventions (e.g., Bluetooth Walkie Talkie vs. Freeze Tag Game) produces an Ember-calibrated rank adjustment with plain-English execution rationales, and Portfolio Chat answers multi-invention strategy queries under 2K tokens per turn.
+
+### Phase 6 — Recording polish & hackathon submission
 
 **Target: December 1–2 (well ahead of 9:00 PM ET / 8:00 PM CT).**
 
@@ -108,5 +120,7 @@ Phase 3: Draw-first sketch studio + walkthrough recorder + ffmpeg cut + Ember wa
    ↓
 Phase 4: Viability Verdict pipeline (Patents → Bloat vs. Need → Market/Troubles → Challenged Score)
    ↓
-Phase 5: Camera polish, live multi-invention run, usage trace, <=3m contest video
+Phase 5: Portfolio Relative Ranking & Cross-Invention Strategy (Dossiers → Cohorts → Macro Chat)
+   ↓
+Phase 6: Camera polish, live multi-invention run, usage trace, <=3m contest video
 ```

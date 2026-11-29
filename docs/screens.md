@@ -24,6 +24,14 @@ High-confidence inventions sort by score; preliminary ones stay visible and clea
 
 An empty list asks only for a **name** and **one sentence**. Submitting creates the invention, seeds `Concept & mechanism`, and opens **`Define & Show`**. From the list, one action can also run/refresh the viability check across inventions one at a time; during the contest window, if computed spend reaches `$8`, the warning banner appears while calls remain available.
 
+### Stack-Rank Leaderboard & Portfolio Strategy Advisor
+
+At the top of `All inventions`, a view toggle switches between the **Card Grid** and the **Portfolio Stack-Rank Leaderboard** ([portfolio-ranking.md](portfolio-ranking.md)):
+
+- **Stack-Rank Matrix:** Compares scored inventions across Potential Score, Confidence, Relative Rank Adjustments (e.g. *↑ +8* or *↓ -4*), Patent Freedom, Build Complexity, and Market Crowding.
+- **Calibrate with Ember:** Runs a macro-calibration pass across score-neighbor cohorts (e.g. ±7 points) where Ember evaluates relative execution friction (FCC/regulatory hurdles, tooling costs, patent congestion) and explains why one idea outranks another.
+- **Portfolio Strategy Chat:** A high-level advisor drawer powered by `muse-ember-1.0` and low-overhead SQLite dossiers (<1,500 input tokens/turn), letting the inventor ask capital allocation and cross-invention trade-off questions (*"With $4,000 and 10 hrs/week, which should I build first?"*).
+
 ---
 
 ## View 1: `Define & Show` (Build understanding)

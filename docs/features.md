@@ -4,9 +4,11 @@ InventIt helps an inventor figure out how viable an invention actually is—and 
 
 First, InventIt builds an environment where `muse-ember-1.0` genuinely understands what is being built (**`Define & Show`**). Then it gathers real patent and market evidence to deliver a candid, structured assessment and score (**`Viability Verdict`**): *Are we fulfilling a meaningful need or just adding market bloat? How close are existing patents and products? How hard is this to manufacture and bring to market? What troubles will we run into, and who actually needs it?*
 
-## Invention list
+## Invention list & Portfolio relative ranking
 
-Every invention under consideration lives in one list, opened one at a time so chat, sketches, spec, memory, and research never leak across ideas. Once viability checks run, the list shows each idea's **Potential Score**, **Confidence**, and **Preliminary** status so the inventor can see which idea deserves their time first.
+Every invention under consideration lives in one list, opened one at a time so chat, sketches, spec, memory, and research never leak across ideas. Once viability checks run, the list shows each idea's **Potential Score**, **Confidence**, and **Preliminary** status.
+
+Beyond isolated scores, the **Portfolio Stack-Rank & Strategy Advisor** ([portfolio-ranking.md](portfolio-ranking.md)) compares vetted inventions head-to-head using zero-token SQLite dossier capsules. Muse Ember calibrates relative rank across score bands (e.g. accounting for why a simpler low-overhead invention should outrank a patent-congested, regulatory-heavy device with similar isolated points) and answers macro-portfolio allocation questions without cross-contaminating individual invention specs.
 
 ## `Define & Show`: Teaching Ember the invention
 

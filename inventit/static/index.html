@@ -98,15 +98,40 @@
         <div class="list-populated hidden" id="list-populated-state">
           <header class="screen-header">
             <div>
-              <div class="eyebrow">INVENTION SHORTLIST</div>
+              <div class="eyebrow">INVENTION PORTFOLIO &amp; CONTENDER ARENA</div>
               <h1>Your Inventions</h1>
-              <p class="subtitle">High-confidence scores sort to the top. Preliminary ideas stay marked until external checks run.</p>
+              <p class="subtitle">Compare vetted contenders head-to-head with zero-token SQLite dossiers and Muse Ember relative calibration.</p>
             </div>
             <div class="header-actions">
               <button type="button" class="btn btn-secondary" id="check-all-btn" title="Walks ready checks one invention at a time">Run Ready Check Across List</button>
               <button type="button" class="btn btn-primary" id="toggle-inline-create-btn">+ New Invention</button>
             </div>
           </header>
+
+          <!-- Portfolio View Switcher & Macro Tools Bar -->
+          <div class="portfolio-mode-bar" id="portfolio-mode-bar">
+            <div class="portfolio-mode-left">
+              <span class="mode-bar-label">PORTFOLIO VIEW:</span>
+              <div class="define-mode-pills" role="tablist" aria-label="Portfolio list view">
+                <button type="button" class="mode-pill active" id="list-view-cards-btn" data-list-view="cards">
+                  <span>▦ Card Grid</span>
+                </button>
+                <button type="button" class="mode-pill" id="list-view-leaderboard-btn" data-list-view="leaderboard">
+                  <span>🏆 Stack-Rank Leaderboard</span>
+                  <span class="spec-tab-count" id="leaderboard-scored-count">0</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="portfolio-mode-right">
+              <button type="button" class="btn btn-secondary btn-sm" id="quick-calibrate-btn" title="Calibrate relative ranks across score neighbors with Muse Ember">
+                ⚡ Calibrate Ranks with Ember
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" id="toggle-portfolio-advisor-btn">
+                💬 Portfolio Strategy Advisor <span class="spec-tab-count hidden" id="portfolio-msg-count">0</span>
+              </button>
+            </div>
+          </div>
 
           <!-- Collapsible New Invention Drawer -->
           <form class="inline-create-drawer hidden" id="inline-create-form">
@@ -135,8 +160,88 @@
             <button type="button" class="btn btn-secondary btn-sm" id="stop-list-runner-btn">Stop After Current Step</button>
           </div>
 
-          <div class="invention-cards-grid" id="invention-cards-grid">
-            <!-- Populated dynamically -->
+          <!-- Main Portfolio Split: Cards / Leaderboard + Interactive Strategy Advisor Drawer -->
+          <div class="portfolio-workspace-grid" id="portfolio-workspace-grid">
+            <div class="portfolio-main-col" id="portfolio-main-col">
+              <div class="invention-cards-grid" id="invention-cards-grid">
+                <!-- Populated dynamically -->
+              </div>
+
+              <!-- Stack-Rank Leaderboard View -->
+              <div class="portfolio-leaderboard-wrap hidden" id="portfolio-leaderboard-view">
+                <div class="leaderboard-toolbar">
+                  <div class="leaderboard-cohort-group">
+                    <span class="mode-bar-label">COHORT MODE:</span>
+                    <div class="define-mode-pills" role="group" aria-label="Calibration cohort mode">
+                      <button type="button" class="mode-pill active" data-cal-mode="neighborhood" title="Compare contenders within ±7 isolated points (or nearest peers)">
+                        Bubble Bracket (±7 pts)
+                      </button>
+                      <button type="button" class="mode-pill" data-cal-mode="top_contenders" title="Compare up to 8 highest-confidence contenders">
+                        Top Contenders
+                      </button>
+                      <button type="button" class="mode-pill" data-cal-mode="selected" id="cal-mode-selected-btn" title="Compare checked rows head-to-head">
+                        Selected (<span id="cal-selected-count">0</span>)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="leaderboard-toolbar-actions">
+                    <button type="button" class="btn btn-ghost btn-sm hidden" id="clear-cohort-selection-btn">Clear Selection</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="run-calibrate-btn">⚡ Calibrate Ranks with Ember</button>
+                  </div>
+                </div>
+
+                <div class="calibration-takeaway-banner hidden" id="portfolio-calibration-banner">
+                  <!-- Populated dynamically with Muse Ember cohort takeaway -->
+                </div>
+
+                <div id="portfolio-leaderboard-container">
+                  <!-- Stack-rank table & unscored list populated dynamically -->
+                </div>
+              </div>
+            </div>
+
+            <!-- Interactive Portfolio Strategy Advisor Drawer -->
+            <aside class="panel portfolio-advisor-drawer hidden" id="portfolio-advisor-drawer" aria-label="Portfolio Strategy Advisor">
+              <div class="panel-head portfolio-advisor-head">
+                <div>
+                  <h3>Portfolio Strategy Advisor</h3>
+                  <span class="panel-sub">Macro comparisons via SQLite dossiers · Zero per-invention chat leakage</span>
+                </div>
+                <div class="advisor-head-actions">
+                  <button type="button" class="btn-ghost" id="clear-portfolio-chat-btn" title="Clear portfolio strategy chat">Clear</button>
+                  <button type="button" class="btn-ghost" id="close-portfolio-advisor-btn" aria-label="Close advisor">✕</button>
+                </div>
+              </div>
+
+              <div class="advisor-scope-bar" id="portfolio-advisor-scope">
+                <!-- Populated dynamically with active dossier count & token budget -->
+              </div>
+
+              <div class="advisor-quick-prompts" id="portfolio-starter-chips">
+                <button type="button" class="advisor-chip" data-portfolio-prompt="I have $3,000 and 10 hours a week. Which of my vetted inventions should I build first, and why?">
+                  💰 $3K &amp; 10 hrs/wk — build first?
+                </button>
+                <button type="button" class="advisor-chip" data-portfolio-prompt="Compare my scored inventions head-to-head on patent freedom, regulatory/certification hurdles, and incumbent price floors.">
+                  ⚖️ Head-to-head execution hurdles
+                </button>
+                <button type="button" class="advisor-chip" data-portfolio-prompt="Which invention has the fastest path to first revenue with the lowest tooling or licensing risk?">
+                  🚀 Fastest path to first dollar
+                </button>
+              </div>
+
+              <div class="chat-thread portfolio-chat-thread" id="portfolio-chat-thread">
+                <!-- Populated dynamically -->
+              </div>
+
+              <form class="chat-composer" id="portfolio-chat-form">
+                <textarea id="portfolio-chat-input" rows="3" maxlength="1200" placeholder="Ask across your vetted portfolio (e.g., why should Freeze Tag rank above Bluetooth Walkie-Talkie?)…"></textarea>
+                <div class="composer-bar">
+                  <span class="composer-hint" id="portfolio-chat-status">Strict &lt;1.5K input token dossier budget</span>
+                  <button type="submit" class="btn btn-primary btn-sm" id="portfolio-chat-send-btn">Ask Ember →</button>
+                </div>
+              </form>
+            </aside>
           </div>
         </div>
       </section>
@@ -352,6 +457,9 @@
               </div>
 
               <form class="chat-composer" id="chat-composer-form">
+                <div class="chat-topic-banner hidden" id="chat-topic-banner">
+                  <!-- Active topic indicator injected dynamically -->
+                </div>
                 <textarea id="chat-input" rows="3" placeholder="Clarify how the mechanism works, state what it is NOT, or challenge an assumption…"></textarea>
                 <div class="composer-bar">
                   <span class="composer-hint" id="chat-composer-status">Every turn stays anchored to this invention's Confirmed Spec.</span>

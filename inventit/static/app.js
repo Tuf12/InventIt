@@ -102,6 +102,7 @@
     editingEntryId: null,
     chatSending: false,
     pendingUserMessage: "",
+    activeDiscussTopic: null,
     videoWatching: false,
     verdictRunning: false,
     verdictRunningStep: null,
@@ -112,6 +113,16 @@
     listRunnerActive: false,
     listRunnerStopRequested: false,
     listRunnerLabel: "",
+    // Phase 5: Portfolio Stack-Rank & Strategy Advisor
+    portfolio: null,
+    listView: "cards", // "cards" | "leaderboard"
+    calibrationMode: "neighborhood", // "neighborhood" | "top_contenders" | "selected"
+    selectedCohortIds: [],
+    calibratingPortfolio: false,
+    lastCalibrationUsage: null,
+    advisorOpen: false,
+    portfolioChatSending: false,
+    pendingPortfolioMessage: "",
   };
 
   const studio = {
@@ -260,6 +271,9 @@
     state.runtime = data.runtime;
     state.usage = data.usage;
     state.inventions = data.inventions || [];
+    state.portfolio = data.portfolio || { scored: [], unscored: [], messages: [], last_calibration: null };
+    const validIds = new Set(state.inventions.map((x) => x.id));
+    state.selectedCohortIds = state.selectedCohortIds.filter((id) => validIds.has(id));
   }
 
   // --- Renderers ---
@@ -287,15 +301,23 @@
         .map((inv) => {
           const isSelected = state.screen === "invention" && state.activeInventionId === inv.id;
           const ass = inv.latest_assessment;
+          const pr = inv.portfolio_ranking;
           const hasScore = ass && ass.potential_score != null;
+          const rankPrefix = pr && !pr.stale && pr.effective_rank ? `#${pr.effective_rank} ` : "";
           const scoreLabel = hasScore
             ? `${Math.round(ass.potential_score)}${ass.is_preliminary ? "*" : ""}`
             : "—";
           const nextSub = state.screen === "invention" ? state.subview : "define";
+          const pillTitle =
+            pr && !pr.stale
+              ? `Portfolio Rank #${pr.effective_rank} · Isolated Score ${Number(ass.potential_score).toFixed(1)}`
+              : hasScore && ass.is_preliminary
+              ? "Preliminary score"
+              : "Potential score";
           return `
             <button type="button" class="rail-inv-item ${isSelected ? "active" : ""}" data-open-inv="${escapeHtml(inv.id)}" data-open-sub="${escapeHtml(nextSub)}">
-              <span class="rail-inv-name">${escapeHtml(inv.name)}</span>
-              <span class="rail-score-pill ${hasScore ? "scored" : ""}" title="${hasScore && ass.is_preliminary ? "Preliminary score" : "Potential score"}">${scoreLabel}</span>
+              <span class="rail-inv-name">${escapeHtml(rankPrefix + inv.name)}</span>
+              <span class="rail-score-pill ${hasScore ? "scored" : ""}" title="${escapeHtml(pillTitle)}">${scoreLabel}</span>
             </button>
           `;
         })
@@ -331,6 +353,10 @@
 
     if (isEmpty) return;
 
+    const portfolio = state.portfolio || { scored: [], unscored: [], messages: [], last_calibration: null };
+    const scoredItems = portfolio.scored || [];
+    const portfolioMsgs = portfolio.messages || [];
+
     const runnerBanner = $("list-runner-banner");
     if (runnerBanner) {
       runnerBanner.classList.toggle("hidden", !state.listRunnerActive);
@@ -340,16 +366,60 @@
     }
     const checkAllBtn = $("check-all-btn");
     if (checkAllBtn) {
-      checkAllBtn.disabled = state.listRunnerActive || state.verdictRunning;
+      checkAllBtn.disabled = state.listRunnerActive || state.verdictRunning || state.calibratingPortfolio;
       checkAllBtn.textContent = state.listRunnerActive
         ? "Running List Checks…"
         : "Run Ready Check Across List";
     }
 
+    // View mode switcher & macro toolbar
+    const cardsBtn = $("list-view-cards-btn");
+    const lbBtn = $("list-view-leaderboard-btn");
+    if (cardsBtn) cardsBtn.classList.toggle("active", state.listView === "cards");
+    if (lbBtn) lbBtn.classList.toggle("active", state.listView === "leaderboard");
+
+    const scoredCountEl = $("leaderboard-scored-count");
+    if (scoredCountEl) scoredCountEl.textContent = String(scoredItems.length);
+
+    const msgCountEl = $("portfolio-msg-count");
+    if (msgCountEl) {
+      const turnPairs = portfolioMsgs.filter((m) => m.role === "ember").length;
+      msgCountEl.textContent = String(turnPairs);
+      msgCountEl.classList.toggle("hidden", turnPairs === 0);
+    }
+
+    const toggleAdvBtn = $("toggle-portfolio-advisor-btn");
+    if (toggleAdvBtn) {
+      toggleAdvBtn.classList.toggle("btn-primary", state.advisorOpen);
+      toggleAdvBtn.classList.toggle("btn-secondary", !state.advisorOpen);
+    }
+
+    const quickCalBtn = $("quick-calibrate-btn");
+    if (quickCalBtn) {
+      quickCalBtn.disabled = state.calibratingPortfolio || scoredItems.length < 2;
+      quickCalBtn.textContent = state.calibratingPortfolio
+        ? "⚡ Calibrating Ranks…"
+        : "⚡ Calibrate Ranks with Ember";
+    }
+
+    const gridWrap = $("portfolio-workspace-grid");
+    if (gridWrap) {
+      gridWrap.classList.toggle("advisor-open", Boolean(state.advisorOpen));
+    }
+
     const grid = $("invention-cards-grid");
+    const lbWrap = $("portfolio-leaderboard-view");
+    grid.classList.toggle("hidden", state.listView !== "cards");
+    if (lbWrap) lbWrap.classList.toggle("hidden", state.listView !== "leaderboard");
+
+    const advDrawer = $("portfolio-advisor-drawer");
+    if (advDrawer) advDrawer.classList.toggle("hidden", !state.advisorOpen);
+
+    // Card Grid rendering
     grid.innerHTML = state.inventions
       .map((inv) => {
         const ass = inv.latest_assessment;
+        const pr = inv.portfolio_ranking;
         const hasScore = ass && ass.potential_score != null;
         const scoreText = hasScore ? Math.round(ass.potential_score) : "—";
         const confPct = ass ? Math.round(Number(ass.confidence || 0) * 100) : 0;
@@ -370,14 +440,22 @@
             ? `<span class="badge badge-proposed">${inv.pending_proposals} proposal${inv.pending_proposals === 1 ? "" : "s"}</span>`
             : "";
 
+        let rankBadgeHtml = "";
+        if (pr && !pr.stale && pr.effective_rank) {
+          const rDelta = Number(pr.rank_delta || 0);
+          const arrow = rDelta > 0 ? `↑ +${rDelta}` : rDelta < 0 ? `↓ ${rDelta}` : "Calibrated";
+          rankBadgeHtml = `<div class="card-rank-badge ${pr.effective_rank === 1 ? "rank-one" : ""}">Rank #${pr.effective_rank} · ${escapeHtml(arrow)}</div>`;
+        }
+
         return `
-          <article class="inv-card" data-open-inv="${escapeHtml(inv.id)}" data-open-sub="define" tabindex="0" role="button">
+          <article class="inv-card" data-open-inv="${escapeHtml(inv.id)}" data-open-sub="${hasScore ? "score" : "define"}" tabindex="0" role="button">
             <div class="inv-card-top">
               <div>
+                ${rankBadgeHtml}
                 <h3>${escapeHtml(inv.name)}</h3>
                 <p class="inv-card-desc">${escapeHtml(inv.starter_sentence)}</p>
               </div>
-              <div class="score-ring ${hasScore ? "has-score" : ""}" title="Potential Score">${scoreText}</div>
+              <div class="score-ring ${hasScore ? "has-score" : ""}" title="${hasScore ? `Isolated Potential Score: ${Number(ass.potential_score).toFixed(1)}` : "Not scored yet"}">${scoreText}</div>
             </div>
             <div class="inv-card-foot">
               <div>${hasScore ? `${confPct}% confidence ` : ""}${prelimBadge} ${propNote}</div>
@@ -387,6 +465,337 @@
         `;
       })
       .join("");
+
+    if (state.listView === "leaderboard") {
+      renderPortfolioLeaderboard(portfolio);
+    }
+    if (state.advisorOpen) {
+      renderPortfolioAdvisor(portfolio);
+    }
+  }
+
+  function renderPortfolioLeaderboard(portfolio) {
+    const scored = portfolio.scored || [];
+    const unscored = portfolio.unscored || [];
+    const lastCal = portfolio.last_calibration;
+
+    document.querySelectorAll("[data-cal-mode]").forEach((btn) => {
+      const m = btn.getAttribute("data-cal-mode");
+      btn.classList.toggle("active", m === state.calibrationMode);
+    });
+
+    const selCountEl = $("cal-selected-count");
+    if (selCountEl) selCountEl.textContent = String(state.selectedCohortIds.length);
+
+    const clearSelBtn = $("clear-cohort-selection-btn");
+    if (clearSelBtn) {
+      clearSelBtn.classList.toggle("hidden", state.selectedCohortIds.length === 0);
+    }
+
+    const runCalBtn = $("run-calibrate-btn");
+    if (runCalBtn) {
+      const needMoreSelected = state.calibrationMode === "selected" && state.selectedCohortIds.length < 2;
+      runCalBtn.disabled = state.calibratingPortfolio || scored.length < 2 || needMoreSelected;
+      runCalBtn.textContent = state.calibratingPortfolio
+        ? "⚡ Calibrating Cohort with Muse Ember…"
+        : state.calibrationMode === "selected"
+        ? `⚡ Calibrate Selected (${state.selectedCohortIds.length})`
+        : "⚡ Calibrate Ranks with Ember";
+    }
+
+    const bannerEl = $("portfolio-calibration-banner");
+    if (bannerEl) {
+      if (lastCal && lastCal.cohort_takeaway) {
+        const u = state.lastCalibrationUsage;
+        const tokNote =
+          u && u.input_tokens != null
+            ? ` · ${Number(u.input_tokens).toLocaleString()} in tok ($${Number(u.cost_usd || 0).toFixed(5)})`
+            : "";
+        bannerEl.classList.remove("hidden");
+        bannerEl.innerHTML = `
+          <div class="calibration-banner-top">
+            <strong>Muse Ember Relative Calibration (${escapeHtml(lastCal.cohort_mode || "neighborhood")})</strong>
+            <span>Updated ${escapeHtml((lastCal.updated_at || "").slice(0, 19).replace("T", " "))}${escapeHtml(tokNote)}</span>
+          </div>
+          <p class="calibration-takeaway-prose">${escapeHtml(lastCal.cohort_takeaway)}</p>
+        `;
+      } else {
+        bannerEl.classList.add("hidden");
+        bannerEl.innerHTML = "";
+      }
+    }
+
+    const container = $("portfolio-leaderboard-container");
+    if (!container) return;
+
+    let html = "";
+    if (scored.length === 0) {
+      html += `
+        <div class="panel" style="padding:28px;text-align:center;">
+          <h3>No Scored Inventions Yet</h3>
+          <p style="color:var(--ink-secondary);max-width:540px;margin:8px auto 16px;">
+            Run <strong>Viability Investigation</strong> (or a <strong>Preliminary Spec Check</strong>) on at least two inventions to compare patent freedom, build complexity, and Ember-calibrated relative rank.
+          </p>
+        </div>
+      `;
+    } else {
+      const rowsHtml = scored
+        .map((item) => {
+          const isChecked = state.selectedCohortIds.includes(item.id);
+          const hasCal = Boolean(item.calibration && !item.calibration_stale);
+          const rDelta = Number(item.rank_delta || 0);
+          const adjNum = Number(item.priority_adjustment || 0);
+          const adjSign = adjNum > 0 ? `+${adjNum.toFixed(1)}` : adjNum.toFixed(1);
+
+          let deltaPill = `<span class="rank-delta-pill flat" title="Sorted by isolated score (click Calibrate Ranks with Ember for head-to-head execution ranking)">Unranked</span>`;
+          if (hasCal) {
+            if (rDelta > 0) {
+              deltaPill = `<span class="rank-delta-pill up" title="Moved up ${rDelta} spot(s) from isolated baseline #${item.baseline_rank} (${adjSign} priority pts)">↑ +${rDelta} (${adjSign})</span>`;
+            } else if (rDelta < 0) {
+              deltaPill = `<span class="rank-delta-pill down" title="Moved down ${Math.abs(rDelta)} spot(s) from isolated baseline #${item.baseline_rank} (${adjSign} priority pts)">↓ ${rDelta} (${adjSign})</span>`;
+            } else {
+              deltaPill = `<span class="rank-delta-pill flat" title="Held rank #${item.effective_rank} (${adjSign} priority pts)">= (${adjSign})</span>`;
+            }
+          } else if (item.calibration_stale) {
+            deltaPill = `<span class="rank-delta-pill flat" title="Isolated score changed since last calibration">Stale</span>`;
+          }
+
+          const scoreRounded = Math.round(Number(item.potential_score || 0));
+          const scoreExact = Number(item.potential_score || 0).toFixed(1);
+          const confPct = Math.round(Number(item.confidence || 0) * 100);
+          const confBadge = item.is_preliminary
+            ? `<span class="badge badge-prelim">Prelim ${confPct}%</span>`
+            : `<span class="badge badge-confirmed">${confPct}% Conf</span>`;
+
+          const patTone = (item.patent_summary && item.patent_summary.tone) || "neutral";
+          const bldTone = (item.build_summary && item.build_summary.tone) || "neutral";
+          const mktTone = (item.market_summary && item.market_summary.tone) || "neutral";
+
+          const rationaleHtml =
+            hasCal && item.calibration_rationale
+              ? `<div class="lb-ember-rationale"><strong>Ember Rank Rationale:</strong> ${escapeHtml(item.calibration_rationale)}</div>`
+              : "";
+
+          const advSnippet = item.strongest_attribute
+            ? `<div class="lb-adv-risk"><strong>+ Edge:</strong> ${escapeHtml(item.strongest_attribute.slice(0, 135))}${item.strongest_attribute.length > 135 ? "…" : ""}</div>`
+            : "";
+          const riskSnippet = item.biggest_risk
+            ? `<div class="lb-adv-risk"><strong>− Risk:</strong> ${escapeHtml(item.biggest_risk.slice(0, 145))}${item.biggest_risk.length > 145 ? "…" : ""}</div>`
+            : "";
+
+          return `
+            <tr class="${isChecked ? "row-selected" : ""}">
+              <td>
+                <div class="lb-rank-cell">
+                  <input type="checkbox" class="lb-check" data-select-cohort="${escapeHtml(item.id)}" ${isChecked ? "checked" : ""} title="Select for custom cohort calibration or Portfolio Advisor query">
+                  <div class="lb-rank-stack">
+                    <span class="lb-rank-num ${item.effective_rank === 1 ? "top-one" : ""}">#${item.effective_rank}</span>
+                    ${deltaPill}
+                  </div>
+                </div>
+              </td>
+              <td>
+                <a href="#/inventions/${encodeURIComponent(item.id)}/score" class="lb-inv-title" data-open-inv="${escapeHtml(item.id)}" data-open-sub="score">${escapeHtml(item.name)}</a>
+                <p class="lb-inv-hook">${escapeHtml(item.starter_sentence)}</p>
+              </td>
+              <td>
+                <div class="lb-score-box">
+                  <span class="lb-score-main" title="Isolated Potential Score: ${escapeHtml(scoreExact)} / 100">${scoreRounded}<small style="font-size:12px;font-weight:600;color:var(--ink-muted)">.${scoreExact.split(".")[1]}</small></span>
+                  <div>${confBadge}</div>
+                  ${hasCal ? `<span class="lb-score-sub">Priority idx: ${Number(item.effective_priority_score).toFixed(1)}</span>` : ""}
+                </div>
+              </td>
+              <td>
+                <span class="tone-pill ${escapeHtml(patTone)}" title="${escapeHtml((item.patent_summary && item.patent_summary.detail) || "")}">${escapeHtml(item.patent_display)}</span>
+              </td>
+              <td>
+                <span class="tone-pill ${escapeHtml(bldTone)}" title="${escapeHtml((item.build_summary && item.build_summary.detail) || "")}">${escapeHtml(item.build_display)}</span>
+              </td>
+              <td>
+                <span class="tone-pill ${escapeHtml(mktTone)}" title="${escapeHtml((item.market_summary && item.market_summary.detail) || "")}">${escapeHtml(item.market_display)}</span>
+              </td>
+              <td>
+                <div class="lb-rationale-cell">
+                  ${rationaleHtml}
+                  ${advSnippet}
+                  ${riskSnippet}
+                </div>
+              </td>
+              <td>
+                <div class="lb-actions-col">
+                  <button type="button" class="btn btn-primary btn-sm" data-open-inv="${escapeHtml(item.id)}" data-open-sub="score">Scorecard →</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-open-inv="${escapeHtml(item.id)}" data-open-sub="define">Define &amp; Show</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      html += `
+        <div class="leaderboard-table-card">
+          <table class="leaderboard-table">
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Invention</th>
+                <th>Isolated Score</th>
+                <th>Patent Freedom</th>
+                <th>Build Complexity</th>
+                <th>Market Crowding</th>
+                <th>Advantage vs. Dealbreaker &amp; Rationale</th>
+                <th>Workspace</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rowsHtml}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    if (unscored.length > 0) {
+      html += `
+        <div class="unscored-section-card" style="margin-top:14px;">
+          <div class="eyebrow" style="margin-bottom:6px;">UNSCORED DRAFTS (${unscored.length}) — NOT YET IN RANKING LADDER</div>
+          ${unscored
+            .map(
+              (u) => `
+              <div class="unscored-row">
+                <div>
+                  <strong>${escapeHtml(u.name)}</strong>
+                  <span style="color:var(--ink-secondary);margin-left:8px;">${escapeHtml(u.starter_sentence.slice(0, 110))}${u.starter_sentence.length > 110 ? "…" : ""}</span>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-open-inv="${escapeHtml(u.id)}" data-open-sub="define">Open &amp; Define →</button>
+              </div>
+            `
+            )
+            .join("")}
+        </div>
+      `;
+    }
+
+    container.innerHTML = html;
+  }
+
+  function renderPortfolioAdvisor(portfolio) {
+    const scopeEl = $("portfolio-advisor-scope");
+    const allDossiers = [...(portfolio.scored || []), ...(portfolio.unscored || [])];
+    const selectedSet = new Set(state.selectedCohortIds);
+    const activeDossiers =
+      selectedSet.size > 0
+        ? allDossiers.filter((d) => selectedSet.has(d.id)).slice(0, 6)
+        : allDossiers.slice(0, 6);
+    const estTok = activeDossiers.reduce((acc, d) => acc + Number(d.estimated_tokens || 170), 0);
+
+    if (scopeEl) {
+      const modeText =
+        selectedSet.size > 0
+          ? `Selected Cohort: <strong>${activeDossiers.length}</strong> dossier${activeDossiers.length === 1 ? "" : "s"}`
+          : `Auto Top Cohort: <strong>${activeDossiers.length}</strong> dossier${activeDossiers.length === 1 ? "" : "s"}`;
+      scopeEl.innerHTML = `
+        <span>${modeText} (~${estTok.toLocaleString()} dossier tokens)</span>
+        <span class="badge badge-confirmed">&lt; 1.5K tok cap</span>
+      `;
+    }
+
+    const sendBtn = $("portfolio-chat-send-btn");
+    if (sendBtn) {
+      sendBtn.disabled = state.portfolioChatSending || allDossiers.length === 0;
+      sendBtn.textContent = state.portfolioChatSending ? "Thinking…" : "Ask Ember →";
+    }
+
+    const threadEl = $("portfolio-chat-thread");
+    if (!threadEl) return;
+
+    const msgs = portfolio.messages || [];
+    const rendered = [];
+
+    if (msgs.length === 0 && !state.portfolioChatSending) {
+      rendered.push(`
+        <div style="padding:18px 14px;color:var(--ink-secondary);font-size:13px;line-height:1.5;">
+          <strong style="color:var(--ink);display:block;margin-bottom:4px;">Ask Muse Ember across your portfolio</strong>
+          Each turn sends compact, zero-LLM-cost SQLite dossiers (Confirmed Spec + Patents + Market Bloat + Build Hurdles + Score) with zero private chat leakage between ideas. Click a starter chip above or ask your own question below.
+        </div>
+      `);
+    }
+
+    for (const m of msgs) {
+      if (m.role === "inventor") {
+        rendered.push(`
+          <div class="chat-msg inventor">
+            <span class="chat-msg-meta">You · Portfolio Strategy</span>
+            <div class="chat-bubble">${escapeHtml(m.content)}</div>
+          </div>
+        `);
+      } else {
+        const meta = m.metadata || {};
+        const highlights = Array.isArray(meta.highlights) ? meta.highlights : [];
+        const u = meta.usage || {};
+        const recName = meta.recommended_first_name;
+        const recId = meta.recommended_first_id;
+
+        const recBanner =
+          recName && recId
+            ? `<div style="margin-bottom:8px;"><span class="badge badge-confirmed">★ Top Pick: ${escapeHtml(recName)}</span></div>`
+            : "";
+
+        const hlHtml =
+          highlights.length > 0
+            ? `<div class="advisor-highlight-list">${highlights
+                .map(
+                  (h) => `
+                  <div class="advisor-highlight-card">
+                    <div class="advisor-highlight-top">
+                      <a href="#/inventions/${encodeURIComponent(h.invention_id)}/score" data-open-inv="${escapeHtml(h.invention_id)}" data-open-sub="score" style="font-weight:750;color:var(--ink);text-decoration:underline;">${escapeHtml(h.invention_name || h.invention_id)}</a>
+                      <span class="badge badge-proposed">${escapeHtml(h.tag || "Takeaway")}</span>
+                    </div>
+                    <div>${escapeHtml(h.summary || "")}</div>
+                  </div>
+                `
+                )
+                .join("")}</div>`
+            : "";
+
+        const usageLine =
+          u.input_tokens != null
+            ? `<span class="advisor-usage-pill">${Number(u.input_tokens).toLocaleString()} in tok · ${Number(u.output_tokens || 0).toLocaleString()} out · $${Number(u.cost_usd || 0).toFixed(5)}</span>`
+            : "";
+
+        rendered.push(`
+          <div class="chat-msg ember">
+            <span class="chat-msg-meta">Muse Ember · Portfolio Advisor</span>
+            <div class="chat-bubble">
+              ${recBanner}
+              <div style="white-space:pre-wrap;">${escapeHtml(m.content)}</div>
+              ${hlHtml}
+              ${usageLine}
+            </div>
+          </div>
+        `);
+      }
+    }
+
+    if (state.portfolioChatSending) {
+      if (state.pendingPortfolioMessage) {
+        rendered.push(`
+          <div class="chat-msg inventor">
+            <span class="chat-msg-meta">You · Portfolio Strategy</span>
+            <div class="chat-bubble">${escapeHtml(state.pendingPortfolioMessage)}</div>
+          </div>
+        `);
+      }
+      rendered.push(`
+        <div class="chat-thinking" role="status">
+          <strong>Muse Ember comparing SQLite dossiers…</strong>
+          <span>Evaluating patent freedom, certifications, competitor moats &amp; build capital</span>
+        </div>
+      `);
+    }
+
+    threadEl.innerHTML = rendered.join("");
+    threadEl.scrollTop = threadEl.scrollHeight;
   }
 
   function renderInventionScreen() {
@@ -1551,8 +1960,13 @@
           if (m.metadata.video_asset_id) {
             pills.push(`<span class="turn-pill accent">Watched MP4</span>`);
           }
+          if (m.metadata.topic && m.metadata.topic.label) {
+            pills.push(`<span class="turn-pill highlight" title="Muse Ember answered with full evaluation context for this topic">🎯 ${escapeHtml(m.metadata.topic.label)}</span>`);
+          } else if (m.metadata.topic_evidence_included) {
+            pills.push(`<span class="turn-pill highlight" title="Evaluation findings provided in prompt">🎯 Topic Grounded</span>`);
+          }
           if (propCount > 0) {
-            pills.push(`<span class="turn-pill accent">+${propCount} Spec proposal${propCount === 1 ? "" : "s"}</span>`);
+            pills.push(`<span class="turn-pill accent">${propCount} Spec proposal${propCount === 1 ? "" : "s"}</span>`);
           }
           if (retiredCount > 0) {
             pills.push(`<span class="turn-pill">Retired ${retiredCount} prior pending video proposal${retiredCount === 1 ? "" : "s"}</span>`);
@@ -1621,6 +2035,24 @@
     }
     if (chatInput) {
       chatInput.disabled = state.chatSending;
+    }
+
+    const topicBanner = $("chat-topic-banner");
+    if (topicBanner) {
+      if (state.activeDiscussTopic) {
+        topicBanner.classList.remove("hidden");
+        topicBanner.innerHTML = `
+          <div class="chat-topic-content">
+            <span class="chat-topic-badge">🎯 Focused Topic</span>
+            <span class="chat-topic-title">${escapeHtml(state.activeDiscussTopic.label || state.activeDiscussTopic.kind)}</span>
+            <span class="chat-topic-note">Muse Ember is primed with this evaluation data</span>
+          </div>
+          <button type="button" class="chat-topic-clear-btn" id="chat-topic-clear-btn" title="Clear topic focus">✕</button>
+        `;
+      } else {
+        topicBanner.classList.add("hidden");
+        topicBanner.innerHTML = "";
+      }
     }
 
     $("chat-composer-status").textContent = state.chatSending
@@ -1725,16 +2157,20 @@
                   `;
                 }
 
+                const isRemoval = entry.action === "remove";
                 const badgeClass =
                   entry.status === "confirmed"
                     ? "badge-confirmed"
                     : entry.status === "proposed"
-                    ? "badge-proposed"
+                    ? (isRemoval ? "badge-remove" : "badge-proposed")
                     : "badge-rejected";
 
-                const conflictHtml = entry.target_text
-                  ? `<div class="spec-conflict-box"><strong>Replaces current:</strong> ${escapeHtml(entry.target_text)}</div>`
-                  : "";
+                let conflictHtml = "";
+                if (isRemoval) {
+                  conflictHtml = `<div class="spec-conflict-box spec-remove-box"><strong>Proposed removal:</strong> ${escapeHtml(entry.target_text || entry.text)}</div>`;
+                } else if (entry.target_text) {
+                  conflictHtml = `<div class="spec-conflict-box"><strong>Replaces current:</strong> ${escapeHtml(entry.target_text)}</div>`;
+                }
 
                 const reasonHtml = entry.reason
                   ? `<p class="spec-entry-reason"><strong>Why:</strong> ${escapeHtml(entry.reason)}</p>`
@@ -1742,13 +2178,20 @@
 
                 const actionsHtml =
                   entry.status === "proposed"
-                    ? `
-                      <div class="spec-proposal-actions">
-                        <button type="button" class="btn btn-primary btn-sm" data-accept-prop="${escapeHtml(entry.id)}">Accept</button>
-                        <button type="button" class="btn btn-secondary btn-sm" data-reject-prop="${escapeHtml(entry.id)}">Reject</button>
-                        <button type="button" class="btn-ghost" data-start-edit="${escapeHtml(entry.id)}">Edit</button>
-                      </div>
-                    `
+                    ? isRemoval
+                      ? `
+                        <div class="spec-proposal-actions">
+                          <button type="button" class="btn btn-danger btn-sm" data-accept-prop="${escapeHtml(entry.id)}">Accept Removal</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-reject-prop="${escapeHtml(entry.id)}">Keep Note</button>
+                        </div>
+                      `
+                      : `
+                        <div class="spec-proposal-actions">
+                          <button type="button" class="btn btn-primary btn-sm" data-accept-prop="${escapeHtml(entry.id)}">Accept</button>
+                          <button type="button" class="btn btn-secondary btn-sm" data-reject-prop="${escapeHtml(entry.id)}">Reject</button>
+                          <button type="button" class="btn-ghost" data-start-edit="${escapeHtml(entry.id)}">Edit</button>
+                        </div>
+                      `
                     : `
                       <div>
                         <button type="button" class="btn-ghost" data-start-edit="${escapeHtml(entry.id)}">Edit</button>
@@ -1756,14 +2199,19 @@
                       </div>
                     `;
 
+                const badgeLabel = isRemoval ? "removal" : entry.status;
+                const textHtml = isRemoval
+                  ? `<p class="spec-entry-text spec-entry-removal-text"><em>Proposes removing this entry from spec</em></p>`
+                  : `<p class="spec-entry-text">${escapeHtml(entry.text)}</p>`;
+
                 return `
                   <article class="spec-entry-card ${entry.status === "proposed" ? "proposed" : ""}">
                     <div class="spec-entry-top">
-                      <span class="badge ${badgeClass}">${escapeHtml(entry.status)}</span>
+                      <span class="badge ${badgeClass}">${escapeHtml(badgeLabel)}</span>
                       <span class="spec-entry-source">${escapeHtml(entry.source)} · v${entry.spec_version}</span>
                     </div>
                     ${conflictHtml}
-                    <p class="spec-entry-text">${escapeHtml(entry.text)}</p>
+                    ${textHtml}
                     ${reasonHtml}
                     ${actionsHtml}
                   </article>
@@ -2064,7 +2512,7 @@
           ${cData && cData.challenge_note ? `<div class="criterion-row-challenge"><strong>Skeptical Challenge:</strong> ${escapeHtml(cData.challenge_note)}</div>` : ""}
           <div class="criterion-row-footer">
             <button type="button" class="btn-ghost" data-open-dispute="${escapeHtml(c.key)}">⚑ Dispute Score</button>
-            <button type="button" class="btn-ghost" data-discuss-topic="${escapeHtml(discussPrompt)}">Discuss in Chat →</button>
+            <button type="button" class="btn-ghost" data-discuss-kind="criterion" data-discuss-key="${escapeHtml(c.key)}" data-discuss-label="${escapeHtml(c.label)}" data-discuss-prompt="${escapeHtml(discussPrompt)}" data-discuss-topic="${escapeHtml(discussPrompt)}">Discuss in Chat →</button>
           </div>
           ${disputeFormHtml}
         </article>
@@ -2105,6 +2553,31 @@
       ? whoPayload.target_buyer_reality.slice(0, 180) + (whoPayload.target_buyer_reality.length > 180 ? "…" : "")
       : "Not evaluated yet. Identifies real target buyer, adoption hurdles, and price signals.";
 
+    // Prompts and snippets for the 4 Core Decision Pillars
+    const advVal = (ass.strongest_attribute || "").trim();
+    const advSnippet = advVal.length > 120 ? advVal.slice(0, 117) + "…" : advVal;
+    const advPrompt = advVal
+      ? `Regarding our strongest advantage ('${advSnippet}'): How can we sharpen and defend this mechanical edge against existing alternatives?`
+      : "Regarding our strongest advantage: ";
+
+    const riskVal = (ass.biggest_risk || "").trim();
+    const riskSnippet = riskVal.length > 120 ? riskVal.slice(0, 117) + "…" : riskVal;
+    const riskPrompt = riskVal
+      ? `Regarding our biggest risk ('${riskSnippet}'): How do we engineer around this trap or eliminate this failure mode?`
+      : "Regarding our biggest risk: ";
+
+    const unkVal = (ass.critical_unknown || "").trim();
+    const unkSnippet = unkVal.length > 120 ? unkVal.slice(0, 117) + "…" : unkVal;
+    const unkPrompt = unkVal
+      ? `Regarding the critical unknown ('${unkSnippet}'): What is the lowest-cost bench test or prototype experiment to verify this?`
+      : "Regarding the critical unknown: ";
+
+    const actVal = (ass.next_action || "").trim();
+    const actSnippet = actVal.length > 120 ? actVal.slice(0, 117) + "…" : actVal;
+    const actPrompt = actVal
+      ? `Regarding our best next action ('${actSnippet}'): Walk me step-by-step through executing this validation plan.`
+      : "Regarding our best next action: ";
+
     container.innerHTML = `
       <!-- Hero Verdict Card -->
       <section class="score-hero-card">
@@ -2142,7 +2615,7 @@
             }
             <div class="score-hero-actions">
               <button type="button" class="btn btn-secondary btn-sm" data-run-step="score" ${!emberOk || state.verdictRunning ? "disabled" : ""}>↻ Re-score &amp; Challenge</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding the overall viability verdict score: ">Discuss in Chat →</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_overall" data-discuss-key="overall" data-discuss-label="Overall Viability Verdict Score" data-discuss-prompt="Regarding the overall viability verdict score: " data-discuss-topic="Regarding the overall viability verdict score: ">Discuss in Chat →</button>
               <button type="button" class="btn btn-primary btn-sm" data-goto-evidence="all">Explore Evidence Deep Dive →</button>
             </div>
           </div>
@@ -2153,7 +2626,7 @@
       <section class="pillars-card">
         <div class="section-eyebrow-head">
           <div>
-            <div class="eyebrow">DECISION MATRIX</div>
+            <div class="eyebrow">DECISION MATRIX · DUAL-ACTION DEEP DIVE</div>
             <h3>4 Core Decision Pillars</h3>
           </div>
         </div>
@@ -2161,18 +2634,50 @@
           <div class="pillar-box pillar-advantage">
             <div class="pillar-head"><span>🌟</span><span>Strongest Advantage</span></div>
             <p>${escapeHtml(ass.strongest_attribute || "—")}</p>
+            <div class="pillar-actions">
+              <button type="button" class="pillar-action-btn pillar-btn-evidence" data-goto-evidence="market_bloat" title="Inspect competitor and market bloat evidence">
+                <span><span>🔍</span> Inspect Evidence</span><span>→</span>
+              </button>
+              <button type="button" class="pillar-action-btn pillar-btn-chat" data-discuss-kind="pillar" data-discuss-key="strongest_attribute" data-discuss-label="Decision Pillar: Strongest Advantage" data-discuss-prompt="${escapeHtml(advPrompt)}" data-discuss-topic="${escapeHtml(advPrompt)}" title="Discuss this advantage with Ember in Chat">
+                <span><span>💬</span> Discuss in Chat</span><span>→</span>
+              </button>
+            </div>
           </div>
           <div class="pillar-box pillar-risk">
             <div class="pillar-head"><span>⚠️</span><span>Biggest Risk / Dealbreaker</span></div>
             <p>${escapeHtml(ass.biggest_risk || "—")}</p>
+            <div class="pillar-actions">
+              <button type="button" class="pillar-action-btn pillar-btn-evidence" data-goto-evidence="ease_and_troubles" title="Inspect manufacturing difficulty and identified trouble spots">
+                <span><span>🔍</span> Inspect Evidence</span><span>→</span>
+              </button>
+              <button type="button" class="pillar-action-btn pillar-btn-chat" data-discuss-kind="pillar" data-discuss-key="biggest_risk" data-discuss-label="Decision Pillar: Biggest Risk" data-discuss-prompt="${escapeHtml(riskPrompt)}" data-discuss-topic="${escapeHtml(riskPrompt)}" title="Discuss engineering workarounds with Ember in Chat">
+                <span><span>💬</span> Discuss in Chat</span><span>→</span>
+              </button>
+            </div>
           </div>
           <div class="pillar-box pillar-unknown">
             <div class="pillar-head"><span>❓</span><span>Critical Unknown</span></div>
             <p>${escapeHtml(ass.critical_unknown || "—")}</p>
+            <div class="pillar-actions">
+              <button type="button" class="pillar-action-btn pillar-btn-evidence" data-goto-evidence="ease_and_troubles" title="Inspect bottlenecks and unverified risks in build evidence">
+                <span><span>🔍</span> Inspect Evidence</span><span>→</span>
+              </button>
+              <button type="button" class="pillar-action-btn pillar-btn-chat" data-discuss-kind="pillar" data-discuss-key="critical_unknown" data-discuss-label="Decision Pillar: Critical Unknown" data-discuss-prompt="${escapeHtml(unkPrompt)}" data-discuss-topic="${escapeHtml(unkPrompt)}" title="Design a validation bench test with Ember in Chat">
+                <span><span>💬</span> Discuss in Chat</span><span>→</span>
+              </button>
+            </div>
           </div>
           <div class="pillar-box pillar-action">
             <div class="pillar-head"><span>🎯</span><span>Best Next Action</span></div>
             <p>${escapeHtml(ass.next_action || "—")}</p>
+            <div class="pillar-actions">
+              <button type="button" class="pillar-action-btn pillar-btn-evidence" data-goto-evidence="ease_and_troubles" title="Inspect realistic paths to market and manufacturing routes">
+                <span><span>🔍</span> Inspect Evidence</span><span>→</span>
+              </button>
+              <button type="button" class="pillar-action-btn pillar-btn-chat" data-discuss-kind="pillar" data-discuss-key="next_action" data-discuss-label="Decision Pillar: Best Next Action" data-discuss-prompt="${escapeHtml(actPrompt)}" data-discuss-topic="${escapeHtml(actPrompt)}" title="Plan validation execution with Ember in Chat">
+                <span><span>💬</span> Discuss in Chat</span><span>→</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -2606,7 +3111,7 @@
                               </div>
                               <p style="margin:0;color:var(--ink-secondary)">${escapeHtml(tr.detail || "")}</p>
                               <div style="margin-top:auto;padding-top:4px">
-                                <button type="button" class="btn-ghost" data-discuss-topic="${escapeHtml(`Regarding likely trouble '${tr.title}': `)}">Address / Refine in Chat →</button>
+                                <button type="button" class="btn-ghost" data-discuss-kind="trouble" data-discuss-key="${escapeHtml(tr.title || '')}" data-discuss-label="${escapeHtml(`Likely Trouble: '${tr.title || 'Trouble'}'`)}" data-discuss-prompt="${escapeHtml(`Regarding likely trouble '${tr.title}': `)}" data-discuss-topic="${escapeHtml(`Regarding likely trouble '${tr.title}': `)}">Address / Refine in Chat →</button>
                               </div>
                             </div>
                           `
@@ -2673,7 +3178,7 @@
             <button type="button" class="btn btn-secondary btn-sm" data-run-step="patents" ${stepBtnDisabled}>${
               activeStep === "patents" ? "Checking Patents…" : "↻ Refresh Patents"
             }</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding patent closeness: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="patents" data-discuss-label="Google Patents Closeness" data-discuss-prompt="Regarding patent closeness: " data-discuss-topic="Regarding patent closeness: ">Discuss in Chat →</button>
           </div>
         </div>
         ${patBodyHtml}
@@ -2689,7 +3194,7 @@
             <button type="button" class="btn btn-secondary btn-sm" data-run-step="market_bloat" ${stepBtnDisabled}>${
               activeStep === "market_bloat" ? "Searching Web…" : "↻ Refresh Market Check"
             }</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding Real Need vs. Market Bloat: ">Challenge in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="market_bloat" data-discuss-label="Real Need vs. Market Bloat" data-discuss-prompt="Regarding Real Need vs. Market Bloat: " data-discuss-topic="Regarding Real Need vs. Market Bloat: ">Challenge in Chat →</button>
           </div>
         </div>
         ${mktBodyHtml}
@@ -2710,7 +3215,7 @@
             <button type="button" class="btn btn-secondary btn-sm" data-run-step="ease_and_troubles" ${stepBtnDisabled}>${
               activeStep === "ease_and_troubles" ? "Evaluating Build…" : "↻ Refresh Build &amp; Troubles"
             }</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding manufacturing & likely troubles: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="ease_and_troubles" data-discuss-label="Manufacturing & Likely Troubles" data-discuss-prompt="Regarding manufacturing & likely troubles: " data-discuss-topic="Regarding manufacturing & likely troubles: ">Discuss in Chat →</button>
           </div>
         </div>
         ${easeBodyHtml}
@@ -2726,7 +3231,7 @@
             <button type="button" class="btn btn-secondary btn-sm" data-run-step="who_needs_it" ${stepBtnDisabled}>${
               activeStep === "who_needs_it" ? "Evaluating Buyer…" : "↻ Refresh Buyer Check"
             }</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-discuss-topic="Regarding who actually needs this invention: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="who_needs_it" data-discuss-label="Who Actually Needs This Invention" data-discuss-prompt="Regarding who actually needs this invention: " data-discuss-topic="Regarding who actually needs this invention: ">Discuss in Chat →</button>
           </div>
         </div>
         ${whoBodyHtml}
@@ -2937,16 +3442,41 @@
         return;
       }
 
-      const discussEl = e.target.closest("[data-discuss-topic]");
+      const clearTopicBtn = e.target.closest("#chat-topic-clear-btn");
+      if (clearTopicBtn) {
+        state.activeDiscussTopic = null;
+        renderChatPanel(
+          state.activeDetail,
+          Boolean(state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured)
+        );
+        return;
+      }
+
+      const discussEl = e.target.closest("[data-discuss-topic], [data-discuss-kind]");
       if (discussEl && state.activeInventionId) {
-        const prefix = discussEl.getAttribute("data-discuss-topic") || "";
+        const prompt = discussEl.getAttribute("data-discuss-prompt") || discussEl.getAttribute("data-discuss-topic") || "";
+        const kind = discussEl.getAttribute("data-discuss-kind") || "verdict_overall";
+        const key = discussEl.getAttribute("data-discuss-key") || "";
+        const label = discussEl.getAttribute("data-discuss-label") || prompt.replace(/^Regarding\s+/i, "").replace(/[:\s]+$/, "");
+
+        state.activeDiscussTopic = {
+          kind,
+          key,
+          label,
+          prompt,
+        };
+
         navigateHash(`#/inventions/${state.activeInventionId}/define`);
         setTimeout(() => {
           const input = $("chat-input");
           if (input) {
-            if (!input.value.startsWith(prefix)) input.value = prefix + input.value;
+            if (!input.value.startsWith(prompt)) input.value = prompt + input.value;
             input.focus();
           }
+          renderChatPanel(
+            state.activeDetail,
+            Boolean(state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured)
+          );
         }, 40);
         return;
       }
@@ -3513,6 +4043,7 @@
 
       clearError();
       const targetInvId = state.activeInventionId;
+      const targetTopic = state.activeDiscussTopic;
       state.chatSending = true;
       state.pendingUserMessage = text;
       renderChatPanel(
@@ -3521,12 +4052,17 @@
       );
 
       try {
+        const payload = { message: text };
+        if (targetTopic) {
+          payload.topic_context = targetTopic;
+        }
         const res = await apiFetch(`/api/inventions/${encodeURIComponent(targetInvId)}/chat`, {
           method: "POST",
-          body: JSON.stringify({ message: text }),
+          body: JSON.stringify(payload),
         });
         state.chatSending = false;
         state.pendingUserMessage = "";
+        state.activeDiscussTopic = null;
         if (inputEl) inputEl.value = "";
         if (state.activeInventionId === targetInvId) {
           state.activeDetail = res.detail;
@@ -3940,6 +4476,196 @@
           } catch (err) {
             showError(err.message);
           }
+        }
+      });
+    }
+
+    // --- Phase 5: Portfolio Stack-Rank & Strategy Advisor Events ---
+
+    async function calibratePortfolioWithEmber() {
+      if (state.calibratingPortfolio) return;
+      clearError();
+      state.listView = "leaderboard";
+      state.calibratingPortfolio = true;
+      renderAll();
+      try {
+        const modeToSend =
+          state.calibrationMode === "selected" && state.selectedCohortIds.length >= 2
+            ? "selected"
+            : state.calibrationMode === "selected"
+            ? "neighborhood"
+            : state.calibrationMode;
+        const res = await apiFetch("/api/portfolio/calibrate", {
+          method: "POST",
+          body: JSON.stringify({
+            mode: modeToSend,
+            invention_ids: state.selectedCohortIds,
+            band_points: 7.0,
+            reasoning_effort: "medium",
+          }),
+        });
+        state.portfolio = res.portfolio;
+        state.inventions = res.inventions || state.inventions;
+        state.usage = res.usage || state.usage;
+        state.lastCalibrationUsage = (res.calibration && res.calibration.turn_usage) || null;
+      } catch (err) {
+        showError(err.message);
+      } finally {
+        state.calibratingPortfolio = false;
+        renderAll();
+      }
+    }
+
+    async function sendPortfolioChatMessage(rawText) {
+      const msg = (rawText || "").trim();
+      if (!msg || state.portfolioChatSending) return;
+      clearError();
+      state.advisorOpen = true;
+      state.portfolioChatSending = true;
+      state.pendingPortfolioMessage = msg;
+      const inputEl = $("portfolio-chat-input");
+      if (inputEl) inputEl.value = "";
+      renderListScreen();
+      try {
+        const res = await apiFetch("/api/portfolio/chat", {
+          method: "POST",
+          body: JSON.stringify({
+            message: msg,
+            invention_ids: state.selectedCohortIds,
+            reasoning_effort: "low",
+          }),
+        });
+        state.portfolio = res.portfolio;
+        state.usage = res.usage || state.usage;
+      } catch (err) {
+        showError(err.message);
+        if (inputEl && !inputEl.value) inputEl.value = msg;
+      } finally {
+        state.portfolioChatSending = false;
+        state.pendingPortfolioMessage = "";
+        renderAll();
+      }
+    }
+
+    document.body.addEventListener("click", async (e) => {
+      const listViewBtn = e.target.closest("[data-list-view]");
+      if (listViewBtn) {
+        state.listView = listViewBtn.getAttribute("data-list-view") || "cards";
+        renderListScreen();
+        return;
+      }
+
+      const calModeBtn = e.target.closest("[data-cal-mode]");
+      if (calModeBtn) {
+        state.calibrationMode = calModeBtn.getAttribute("data-cal-mode") || "neighborhood";
+        renderListScreen();
+        return;
+      }
+
+      const promptChip = e.target.closest("[data-portfolio-prompt]");
+      if (promptChip) {
+        const promptText = promptChip.getAttribute("data-portfolio-prompt") || "";
+        await sendPortfolioChatMessage(promptText);
+        return;
+      }
+    });
+
+    document.body.addEventListener("change", (e) => {
+      const cohortChk = e.target.closest("[data-select-cohort]");
+      if (cohortChk) {
+        const invId = cohortChk.getAttribute("data-select-cohort");
+        if (cohortChk.checked) {
+          if (!state.selectedCohortIds.includes(invId)) {
+            state.selectedCohortIds.push(invId);
+          }
+          if (state.selectedCohortIds.length >= 2) {
+            state.calibrationMode = "selected";
+          }
+        } else {
+          state.selectedCohortIds = state.selectedCohortIds.filter((id) => id !== invId);
+          if (state.selectedCohortIds.length < 2 && state.calibrationMode === "selected") {
+            state.calibrationMode = "neighborhood";
+          }
+        }
+        renderListScreen();
+      }
+    });
+
+    const clearSelBtnEl = $("clear-cohort-selection-btn");
+    if (clearSelBtnEl) {
+      clearSelBtnEl.addEventListener("click", () => {
+        state.selectedCohortIds = [];
+        if (state.calibrationMode === "selected") state.calibrationMode = "neighborhood";
+        renderListScreen();
+      });
+    }
+
+    const quickCalBtnEl = $("quick-calibrate-btn");
+    if (quickCalBtnEl) {
+      quickCalBtnEl.addEventListener("click", async () => {
+        await calibratePortfolioWithEmber();
+      });
+    }
+
+    const runCalBtnEl = $("run-calibrate-btn");
+    if (runCalBtnEl) {
+      runCalBtnEl.addEventListener("click", async () => {
+        await calibratePortfolioWithEmber();
+      });
+    }
+
+    const toggleAdvBtnEl = $("toggle-portfolio-advisor-btn");
+    if (toggleAdvBtnEl) {
+      toggleAdvBtnEl.addEventListener("click", () => {
+        state.advisorOpen = !state.advisorOpen;
+        renderListScreen();
+        if (state.advisorOpen) {
+          setTimeout(() => {
+            const inp = $("portfolio-chat-input");
+            if (inp) inp.focus();
+          }, 40);
+        }
+      });
+    }
+
+    const closeAdvBtnEl = $("close-portfolio-advisor-btn");
+    if (closeAdvBtnEl) {
+      closeAdvBtnEl.addEventListener("click", () => {
+        state.advisorOpen = false;
+        renderListScreen();
+      });
+    }
+
+    const clearAdvBtnEl = $("clear-portfolio-chat-btn");
+    if (clearAdvBtnEl) {
+      clearAdvBtnEl.addEventListener("click", async () => {
+        clearError();
+        try {
+          const res = await apiFetch("/api/portfolio/chat", { method: "DELETE" });
+          state.portfolio = res.portfolio;
+          renderListScreen();
+        } catch (err) {
+          showError(err.message);
+        }
+      });
+    }
+
+    const pChatForm = $("portfolio-chat-form");
+    if (pChatForm) {
+      pChatForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const inp = $("portfolio-chat-input");
+        if (!inp) return;
+        await sendPortfolioChatMessage(inp.value);
+      });
+    }
+
+    const pChatInput = $("portfolio-chat-input");
+    if (pChatInput) {
+      pChatInput.addEventListener("keydown", async (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          await sendPortfolioChatMessage(pChatInput.value);
         }
       });
     }

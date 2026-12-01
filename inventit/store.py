@@ -233,6 +233,22 @@ def _latest_assessment_map(conn: sqlite3.Connection) -> dict[str, dict[str, Any]
     return result
 
 
+def _portfolio_rankings_map(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    try:
+        rows = conn.execute("SELECT * FROM portfolio_rankings").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        item = dict(row)
+        try:
+            item["compared_against"] = json.loads(item.pop("compared_against_json", "[]") or "[]")
+        except json.JSONDecodeError:
+            item["compared_against"] = []
+        out[item["invention_id"]] = item
+    return out
+
+
 def list_inventions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
@@ -244,25 +260,62 @@ def list_inventions(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         """
     ).fetchall()
     assessments = _latest_assessment_map(conn)
+    rankings = _portfolio_rankings_map(conn)
 
     items: list[dict[str, Any]] = []
     for row in rows:
         inv = dict(row)
-        inv["latest_assessment"] = assessments.get(inv["id"])
+        ass = assessments.get(inv["id"])
+        pr = rankings.get(inv["id"])
+        if pr and ass and ass.get("potential_score") is not None and pr.get("assessed_score_snapshot") is not None:
+            pr = {
+                **pr,
+                "stale": abs(float(ass["potential_score"]) - float(pr["assessed_score_snapshot"])) >= 0.05,
+            }
+        inv["latest_assessment"] = ass
+        inv["portfolio_ranking"] = pr
         items.append(inv)
 
-    # Sort rule (docs/screens.md & docs/rating.md):
-    # High-confidence (>= 0.75) with a score sort first by potential_score DESC;
+    # Sort rule (docs/screens.md, docs/rating.md & docs/portfolio-ranking.md):
+    # High-confidence (>= 0.75) with a score sort first by calibrated priority (or isolated score DESC);
     # preliminary or unrated items stay visible below, ordered by updated_at DESC.
-    def sort_key(item: dict[str, Any]) -> tuple[int, float, str]:
-        ass = item.get("latest_assessment")
-        if ass and not ass["is_preliminary"] and ass.get("potential_score") is not None:
-            return (0, -float(ass["potential_score"]), item["updated_at"])
-        return (1, 0.0, "")
+    def _effective_sort_score(item: dict[str, Any]) -> float:
+        ass = item["latest_assessment"]
+        base = float(ass["potential_score"])
+        pr = item.get("portfolio_ranking")
+        if pr and not pr.get("stale"):
+            adj = float(pr.get("priority_adjustment") or 0.0)
+            return max(0.0, min(100.0, base + adj))
+        return base
 
-    high_conf = [x for x in items if sort_key(x)[0] == 0]
-    high_conf.sort(key=lambda x: (-float(x["latest_assessment"]["potential_score"]), x["updated_at"]))
-    prelim_or_unrated = [x for x in items if sort_key(x)[0] == 1]
+    high_conf = [
+        x
+        for x in items
+        if x.get("latest_assessment")
+        and not x["latest_assessment"]["is_preliminary"]
+        and x["latest_assessment"].get("potential_score") is not None
+    ]
+    high_conf.sort(
+        key=lambda x: (
+            -_effective_sort_score(x),
+            (
+                int(x["portfolio_ranking"]["effective_rank"])
+                if x.get("portfolio_ranking") and not x["portfolio_ranking"].get("stale")
+                else 999999
+            ),
+            -float(x["latest_assessment"]["potential_score"]),
+            x["updated_at"],
+        )
+    )
+    prelim_or_unrated = [
+        x
+        for x in items
+        if not (
+            x.get("latest_assessment")
+            and not x["latest_assessment"]["is_preliminary"]
+            and x["latest_assessment"].get("potential_score") is not None
+        )
+    ]
     return high_conf + prelim_or_unrated
 
 
@@ -603,6 +656,23 @@ def accept_spec_proposal(
     new_ver = _bump_spec_version(conn, invention_id, now)
 
     target_id = proposal["target_entry_id"]
+    prop_action = proposal["action"] if "action" in proposal.keys() else ("replace" if target_id else "add")
+
+    # If the proposal is to remove an existing confirmed entry
+    if prop_action == "remove" and target_id:
+        target = conn.execute(
+            "SELECT * FROM spec_entries WHERE id = ? AND invention_id = ?",
+            (target_id, invention_id),
+        ).fetchone()
+        if target:
+            supersede_memory_for_spec_entry(conn, target_id, new_ver)
+            conn.execute("DELETE FROM spec_entries WHERE id = ? AND invention_id = ?", (target_id, invention_id))
+        conn.execute("DELETE FROM spec_entries WHERE id = ? AND invention_id = ?", (proposal_id, invention_id))
+        conn.commit()
+        detail = get_invention_detail(conn, invention_id)
+        assert detail is not None
+        return detail
+
     final_entry_id = proposal_id
     final_block = proposal["block"]
     retired_ids: list[str] = []
@@ -619,7 +689,7 @@ def accept_spec_proposal(
             conn.execute(
                 """
                 UPDATE spec_entries
-                SET text = ?, reason = ?, status = ?, target_entry_id = NULL, source = ?, spec_version = ?, updated_at = ?
+                SET text = ?, reason = ?, status = ?, target_entry_id = NULL, source = ?, spec_version = ?, updated_at = ?, action = 'replace'
                 WHERE id = ? AND invention_id = ?
                 """,
                 (
@@ -716,6 +786,17 @@ def reject_spec_proposal(
     if not proposal:
         raise KeyError("Pending proposal not found.")
 
+    prop_action = proposal["action"] if "action" in proposal.keys() else "add"
+
+    # If the proposal was to REMOVE an existing entry, and the inventor rejects it:
+    # Keep the existing entry intact; dismiss the removal proposal without adding to rejected_paths.
+    if prop_action == "remove":
+        conn.execute("DELETE FROM spec_entries WHERE id = ? AND invention_id = ?", (proposal_id, invention_id))
+        conn.commit()
+        detail = get_invention_detail(conn, invention_id)
+        assert detail is not None
+        return detail
+
     now = utc_now_iso()
     new_ver = _bump_spec_version(conn, invention_id, now)
     rej_reason = reason.strip() or proposal["reason"] or "Rejected by inventor"
@@ -805,10 +886,15 @@ def stage_spec_proposals(
     current_ver = int(inv["spec_version"])
 
     existing_rows = conn.execute(
-        "SELECT id, block, status, text FROM spec_entries WHERE invention_id = ?",
+        "SELECT id, block, status, text, target_entry_id, action FROM spec_entries WHERE invention_id = ?",
         (invention_id,),
     ).fetchall()
     confirmed_by_id = {r["id"]: dict(r) for r in existing_rows if r["status"] == "confirmed"}
+    pending_removals = {
+        r["target_entry_id"]
+        for r in existing_rows
+        if r["status"] == "proposed" and r["action"] == "remove" and r["target_entry_id"]
+    }
     existing_norm = {
         (r["block"], " ".join(str(r["text"]).lower().split()))
         for r in existing_rows
@@ -820,41 +906,61 @@ def stage_spec_proposals(
     for raw in proposals[:6]:
         if not isinstance(raw, dict):
             continue
-        action = str(raw.get("action") or "add").strip()
+        action = str(raw.get("action") or "add").strip().lower()
         block = str(raw.get("block") or "concept_mechanism").strip()
         text = str(raw.get("text") or "").strip()
         reason = str(raw.get("reason") or "").strip()
         raw_target = raw.get("target_entry_id")
         target_id = str(raw_target).strip() if isinstance(raw_target, str) and raw_target.strip() else None
 
-        if not text:
-            continue
+        if action not in ("add", "replace", "remove", "reject_branch"):
+            action = "add"
+
         if action == "reject_branch":
             block = "rejected_paths"
             target_id = None
         if block not in SPEC_BLOCKS:
             continue
 
-        if action == "replace" and target_id and target_id in confirmed_by_id:
+        if action == "remove":
+            if not target_id or target_id not in confirmed_by_id:
+                # Remove proposal without a valid confirmed target cannot be staged
+                continue
+            if target_id in pending_removals:
+                continue
             target_entry = confirmed_by_id[target_id]
             block = target_entry["block"]
+            if not text:
+                text = target_entry["text"]
+            pending_removals.add(target_id)
+        elif action == "replace":
+            if target_id and target_id in confirmed_by_id:
+                target_entry = confirmed_by_id[target_id]
+                block = target_entry["block"]
+            else:
+                target_id = None
+                action = "add"
         else:
             target_id = None
 
-        norm_key = (block, " ".join(text.lower().split()))
-        if norm_key in existing_norm:
+        if not text:
             continue
-        existing_norm.add(norm_key)
+
+        if action != "remove":
+            norm_key = (block, " ".join(text.lower().split()))
+            if norm_key in existing_norm:
+                continue
+            existing_norm.add(norm_key)
 
         prop_id = new_id("spc")
         conn.execute(
             """
             INSERT INTO spec_entries (
-                id, invention_id, block, status, text, reason, target_entry_id, source, spec_version, created_at, updated_at
+                id, invention_id, block, status, text, reason, target_entry_id, source, spec_version, created_at, updated_at, action
             )
-            VALUES (?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (prop_id, invention_id, block, text, reason, target_id, source, current_ver, now, now),
+            (prop_id, invention_id, block, text, reason, target_id, source, current_ver, now, now, action),
         )
         staged_item: dict[str, Any] = {
             "id": prop_id,

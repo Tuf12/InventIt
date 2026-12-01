@@ -27,6 +27,7 @@ from inventit.store import (
     stage_spec_proposals,
     usage_summary,
 )
+from inventit.topic_context import build_topic_evidence_xml
 
 # Static step instructions kept byte-stable inside the front cacheable prefix
 CHAT_STEP_INSTRUCTIONS = """TASK: DEFINE & SHOW INVENTION CHAT TURN
@@ -34,11 +35,16 @@ You are helping the inventor clarify and lock down their Live Invention Spec ("W
 - Ground every statement in <invention_identity> and <invention_guardrails>.
 - If a detail (power source, actuator, seal material, geometry, target user, or prior rejection) is uncertain, invoke `recall_invention` BEFORE answering.
 - Ask concise, concrete engineering/product questions for open unknowns rather than filling gaps from familiar products.
-- Emit `spec_proposals` (0 to 4 items) when the inventor states or refines a concrete mechanism, distinction ("not this"), key constraint, or ruled-out path:
-  * Use `action: "replace"` with the exact `spc_...` ID from <invention_identity> when refining an existing Confirmed entry.
-  * Use `action: "add"` with `target_entry_id: null` for a new item.
-  * Use `action: "reject_branch"` (`block: "rejected_paths"`) when a branch should be recorded as ruled out.
-  * Leave `spec_proposals` empty `[]` if nothing new was stated for the Spec.
+- When <topic_evidence> is provided in dynamic context, the inventor is discussing a specific evaluation, score, patent finding, market report, or likely trouble:
+  * Answer directly, candidly, and in specific detail based on the evidence in <topic_evidence>.
+  * Do NOT claim the topic is unknown or has not been evaluated when <topic_evidence> contains the evaluated data.
+  * Explain what factors drove the score or challenge, and propose concrete adjustments, distinctions, or spec refinements to address weaknesses.
+- Emit `spec_proposals` (0 to 4 items) to keep the Live Spec updated as the inventor clarifies, alters, or refines their idea:
+  * AUDIT EXISTING ENTRIES FIRST: Review Confirmed entries in <invention_identity>. If the inventor's message clarifies, refines, updates, alters (dimensions, materials, operating steps, geometry, mechanics), or overrides something already recorded in a Confirmed entry, you MUST use `action: "replace"` with that entry's exact `spc_...` ID in `target_entry_id`. Do NOT emit `action: "add"` when modifying or refining an existing point, as that creates contradictory or duplicate notes in the Spec.
+  * RETRACTIONS & REMOVALS: If the inventor states that a previously recorded constraint, assumption, mechanism, or detail is not an issue, should be dropped/left out, is irrelevant, or is retracted, emit `action: "remove"` with that entry's exact `spc_...` ID in `target_entry_id` and explain why in `reason`.
+  * TRULY NEW POINTS: Use `action: "add"` with `target_entry_id: null` ONLY for genuinely new items that do not touch, update, or supersede an existing Confirmed entry.
+  * RULED-OUT PATHS: Use `action: "reject_branch"` (`block: "rejected_paths"`, `target_entry_id: null`) when an alternative branch, material, or design path is explicitly ruled out.
+  * Leave `spec_proposals` empty `[]` if nothing new or updated was stated for the Spec.
 - Emit `inventor_stated_guards` ONLY when the inventor's own message explicitly states a hard negative, contrasts against a lookalike, or corrects a wrong assumption you made. Never invent guards the inventor did not state.
 - Never write literal `<recall>` XML tags in `reply`."""
 
@@ -80,7 +86,8 @@ INVENTION_CHAT_TURN_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["add", "replace", "reject_branch"],
+                        "enum": ["add", "replace", "remove", "reject_branch"],
+                        "description": "replace: override/refine an existing entry in <invention_identity>; remove: drop/retract an existing entry; add: genuinely new point; reject_branch: ruled-out path.",
                     },
                     "block": {
                         "type": "string",
@@ -93,12 +100,15 @@ INVENTION_CHAT_TURN_SCHEMA: dict[str, Any] = {
                     },
                     "text": {
                         "type": "string",
+                        "description": "The new wording for the entry (for replace/add/reject_branch), or short summary of what is being removed (for remove).",
                     },
                     "reason": {
                         "type": "string",
+                        "description": "Why this proposal holds or why the entry is being updated/removed.",
                     },
                     "target_entry_id": {
                         "anyOf": [{"type": "string"}, {"type": "null"}],
+                        "description": "The exact spc_... ID from <invention_identity> being replaced or removed. Must be null for add and reject_branch.",
                     },
                 },
                 "required": ["action", "block", "text", "reason", "target_entry_id"],
@@ -195,6 +205,7 @@ def run_chat_turn(
     invention_id: str,
     message: str,
     reasoning_effort: str = "medium",
+    topic_context: dict[str, Any] | None = None,
     transport_fn: TransportFn | None = None,
     embed_fn: EmbedFn | None = None,
 ) -> dict[str, Any]:
@@ -213,6 +224,13 @@ def run_chat_turn(
             "Live muse-ember-1.0 chat refuses to fabricate mock answers."
         )
 
+    topic_xml, resolved_topic = build_topic_evidence_xml(
+        conn,
+        invention_id=invention_id,
+        topic_context=topic_context,
+        current_ask=clean_msg,
+    )
+
     front = build_front_instructions(
         conn,
         invention_id,
@@ -223,6 +241,7 @@ def run_chat_turn(
         invention_id=invention_id,
         current_ask=clean_msg,
         step_type="chat",
+        extra_evidence_xml=topic_xml,
         settings=settings,
         embed_fn=embed_fn,
     )
@@ -322,7 +341,10 @@ def run_chat_turn(
         invention_id=invention_id,
         role="inventor",
         content=clean_msg,
-        metadata={"spec_version": front["spec_version"]},
+        metadata={
+            "spec_version": front["spec_version"],
+            **({"topic": resolved_topic} if resolved_topic else {}),
+        },
         commit=False,
     )
     index_conversation_turn(
@@ -387,6 +409,8 @@ def run_chat_turn(
             "usage": turn_usage,
             "response_id": ember_res.get("response_id"),
             "spec_version": front["spec_version"],
+            **({"topic": resolved_topic} if resolved_topic else {}),
+            "topic_evidence_included": bool(topic_xml),
         },
         commit=False,
     )
@@ -413,5 +437,6 @@ def run_chat_turn(
             "guards_recorded": written_guards,
             "recalls": captured_recalls,
             "usage": turn_usage,
+            "topic": resolved_topic,
         },
     }

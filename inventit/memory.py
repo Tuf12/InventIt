@@ -22,7 +22,7 @@ MEMORY_KINDS = (
 
 GUARDRAIL_KINDS = ("drift_correction", "rejection", "distinction")
 MECHANISM_KINDS = ("rationale", "video_grounding")
-RECALL_SCOPES = ("guardrails", "mechanism", "comparisons", "chat", "all_invention")
+RECALL_SCOPES = ("guardrails", "mechanism", "comparisons", "chat", "verdict", "all_invention")
 
 DEDUP_COSINE_THRESHOLD = 0.88
 HYBRID_MIN_SCORE = 0.18
@@ -49,7 +49,7 @@ RECALL_INVENTION_TOOL: dict[str, Any] = {
     "name": "recall_invention",
     "description": (
         "Look up this invention's rejected branches, distinctions from lookalikes, "
-        "mechanism rationales, video kinematics, or comparison cards BEFORE assuming "
+        "mechanism rationales, video kinematics, comparison cards, or viability verdict & criteria evaluations BEFORE assuming "
         "a part, material, power source, buyer, or claim."
     ),
     "strict": True,
@@ -894,6 +894,15 @@ def execute_recall_invention(
             snippet = ch["content"][:320] + ("…" if len(ch["content"]) > 320 else "")
             sections.append(f'[CHAT:discussion_not_confirmed:{who}] "{snippet}"')
             hits_meta.append({"layer": "chat", "id": ch["id"], "kind": "discussion_not_confirmed", "text": snippet})
+
+    # 5. Viability verdict & assessment evaluations scope
+    if norm_scope in ("verdict", "all_invention"):
+        from inventit.topic_context import get_verdict_recall_items
+
+        v_sections, v_hits = get_verdict_recall_items(conn, invention_id, clean_query)
+        if v_sections:
+            sections.extend(v_sections)
+            hits_meta.extend(v_hits)
 
     if not sections:
         miss = format_no_record_miss(clean_query)

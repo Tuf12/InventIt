@@ -73,7 +73,7 @@ You are watching and listening to an edited MP4 walkthrough of THIS invention.
 - In `reply`, state clearly what you understood from the visual views + spoken walkthrough and ask 1 to 2 sharp clarifying questions for any mechanical or functional ambiguity.
 - Emit `spec_proposals` (1 to 5 items) capturing concrete mechanisms, lookalike distinctions, or hard constraints demonstrated in the video:
   * Populate `view` (e.g. `"perspective + how_it_moves"` or `"uploaded_clip"`), `moving_parts`, `motion_sequence`, and `spoken_constraint` so accepted items index rich kinematic grounding into Invention Memory.
-  * Use `action: "replace"` with an exact `spc_...` ID from <invention_identity> only when refining an existing Confirmed entry; otherwise use `action: "add"` with `target_entry_id: null` (or `action: "reject_branch"` for ruled-out paths).
+  * Use `action: "replace"` with an exact `spc_...` ID from <invention_identity> when refining or overriding an existing Confirmed entry; use `action: "remove"` with `target_entry_id` if an earlier entry is retracted; otherwise use `action: "add"` with `target_entry_id: null` (or `action: "reject_branch"` for ruled-out paths).
 - Emit `inventor_stated_guards` ONLY when the inventor's spoken audio or note explicitly rules out a path or contrasts against a lookalike.
 - Never emit literal `<recall>` XML tags in `reply`."""
 
@@ -115,7 +115,7 @@ VIDEO_WATCH_TURN_SCHEMA: dict[str, Any] = {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["add", "replace", "reject_branch"],
+                        "enum": ["add", "replace", "remove", "reject_branch"],
                     },
                     "block": {
                         "type": "string",

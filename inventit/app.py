@@ -26,6 +26,12 @@ from inventit.chat import run_chat_turn
 from inventit.config import load_settings
 from inventit.memory import build_identity_frame, list_invention_memories
 from inventit.migrate import applied_versions, connect
+from inventit.portfolio import (
+    clear_portfolio_chat,
+    get_portfolio_overview,
+    run_portfolio_calibration,
+    run_portfolio_chat_turn,
+)
 from inventit.store import (
     accept_spec_proposal,
     add_inventor_product_url,
@@ -135,6 +141,7 @@ class RejectProposalPayload(BaseModel):
 class ChatTurnPayload(BaseModel):
     message: str = Field(..., min_length=1, max_length=8000)
     reasoning_effort: str = Field(default="medium", max_length=16)
+    topic_context: dict[str, Any] | None = None
 
 
 class SketchSheetPayload(BaseModel):
@@ -170,6 +177,20 @@ class DisputeCriterionPayload(BaseModel):
     wrong_assumption: str = Field(default="", max_length=1000)
 
 
+class PortfolioCalibratePayload(BaseModel):
+    mode: str = Field(default="neighborhood", max_length=32)
+    focus_invention_id: str | None = Field(default=None, max_length=64)
+    invention_ids: list[str] = Field(default_factory=list, max_length=16)
+    band_points: float = Field(default=7.0, ge=1.0, le=35.0)
+    reasoning_effort: str = Field(default="medium", max_length=16)
+
+
+class PortfolioChatPayload(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+    invention_ids: list[str] = Field(default_factory=list, max_length=12)
+    reasoning_effort: str = Field(default="low", max_length=16)
+
+
 # --- Routes ---
 
 
@@ -188,7 +209,71 @@ def api_bootstrap(request: Request) -> dict[str, Any]:
         "runtime": _runtime_snapshot(cfg, db),
         "usage": usage_summary(db, cfg, limit=50),
         "inventions": list_inventions(db),
+        "portfolio": get_portfolio_overview(db),
     }
+
+
+@app.get("/api/portfolio")
+def api_get_portfolio(request: Request) -> dict[str, Any]:
+    cfg, db = _get_ctx(request)
+    return {
+        "portfolio": get_portfolio_overview(db),
+        "usage": usage_summary(db, cfg, limit=50),
+    }
+
+
+@app.post("/api/portfolio/calibrate")
+def api_calibrate_portfolio(
+    payload: PortfolioCalibratePayload,
+    request: Request,
+) -> dict[str, Any]:
+    cfg, db = _get_ctx(request)
+    try:
+        res = run_portfolio_calibration(
+            db,
+            cfg,
+            mode=payload.mode,
+            focus_invention_id=payload.focus_invention_id,
+            invention_ids=payload.invention_ids,
+            band_points=payload.band_points,
+            reasoning_effort=payload.reasoning_effort,
+        )
+        res["inventions"] = list_inventions(db)
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmberKeyMissingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EmberCallError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/portfolio/chat")
+def api_portfolio_chat(
+    payload: PortfolioChatPayload,
+    request: Request,
+) -> dict[str, Any]:
+    cfg, db = _get_ctx(request)
+    try:
+        return run_portfolio_chat_turn(
+            db,
+            cfg,
+            message=payload.message,
+            invention_ids=payload.invention_ids,
+            reasoning_effort=payload.reasoning_effort,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmberKeyMissingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EmberCallError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.delete("/api/portfolio/chat")
+def api_clear_portfolio_chat(request: Request) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    return {"portfolio": clear_portfolio_chat(db)}
 
 
 @app.get("/api/inventions")
@@ -256,6 +341,7 @@ def api_invention_chat(
             invention_id=invention_id,
             message=payload.message,
             reasoning_effort=payload.reasoning_effort,
+            topic_context=payload.topic_context,
         )
         res["detail"]["patent_usage"] = patent_usage_summary(db, cfg, invention_id=invention_id)
         return res

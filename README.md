@@ -24,15 +24,18 @@ InventIt splits each invention's workspace into two clear stages—**`Define & S
 
 **Candid Viability Verdict.** One guided investigation checks real patent publications (Google Patents via SerpApi), searches existing market products to answer **Real Need vs. Market Bloat**, evaluates **Ease of Bringing to Market & Likely Troubles** plus **Who Actually Needs It**, and runs a two-pass **Challenged Viability Score** so the inventor gets both an honest readout and a comparable score across their list.
 
+**R&D Co-Engineer Workshop (Brain 3).** A dedicated DFM, materials, and prototyping collaborator that slides out across views to help the inventor dial in technical gaps identified by the Viability Verdict (unspecified materials, unknown dimensions, manufacturing methods, and patent workarounds). Armed with native `web_search` and `recall_invention`, it generates comparative options with an **Adopt & Edit** bridge into the Live Spec. Details are in [docs/rd-co-engineer.md](docs/rd-co-engineer.md).
+
 ## What you can do
 
 - Keep an invention list and open one invention at a time.
 - Sketch your idea first, then record a tight spoken walkthrough (or upload a video) so `ffmpeg` trims it and Ember proposes inline spec takeaways.
 - Lock in **What Ember Understands** inline (`Accept`, `Reject`, `Edit`) without digging through a multi-tab wiki.
 - Run a **Viability Investigation** covering patent closeness (Google Patents via SerpApi), **Real Need vs. Market Bloat** (sourced competitor URLs), **Ease of Bringing to Market & Likely Troubles**, and **Who Actually Needs It**.
+- Dial in engineering unknowns (materials, dimensions, DFM, patent design-arounds) with the **R&D Co-Engineer Workshop (Brain 3)** and adopt solutions directly into your Live Spec.
 - Get an evidence-weighted, skeptically challenged **Potential Score + Confidence** and compare ideas on your list to see which one is worth pursuing first.
 
-Each step stays scoped to one invention. Details live in [docs/features.md](docs/features.md). The live spec is in [docs/invention-spec.md](docs/invention-spec.md). Invention memory is in [docs/invention-memory.md](docs/invention-memory.md). The draw-then-explain video studio is in [docs/show-the-idea.md](docs/show-the-idea.md). The guided viability investigation (Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It) is in [docs/viability-verdict.md](docs/viability-verdict.md). Patent search is in [docs/patent-search.md](docs/patent-search.md). Scoring and the Challenge Pass are in [docs/rating.md](docs/rating.md). Architecture is in [docs/structure.md](docs/structure.md). The build plan is in [docs/implementation-plan.md](docs/implementation-plan.md). Screen layout is in [docs/screens.md](docs/screens.md). Contest checklist is in [docs/contest.md](docs/contest.md).
+Each step stays scoped to one invention. Details live in [docs/features.md](docs/features.md). The live spec is in [docs/invention-spec.md](docs/invention-spec.md). Invention memory is in [docs/invention-memory.md](docs/invention-memory.md). The draw-then-explain video studio is in [docs/show-the-idea.md](docs/show-the-idea.md). The guided viability investigation (Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It) is in [docs/viability-verdict.md](docs/viability-verdict.md). The R&D Co-Engineer is in [docs/rd-co-engineer.md](docs/rd-co-engineer.md). Patent search is in [docs/patent-search.md](docs/patent-search.md). Scoring and the Challenge Pass are in [docs/rating.md](docs/rating.md). Architecture is in [docs/structure.md](docs/structure.md). The build plan is in [docs/implementation-plan.md](docs/implementation-plan.md). Screen layout is in [docs/screens.md](docs/screens.md). Contest checklist is in [docs/contest.md](docs/contest.md).
 
 ## Hackathon boundaries
 

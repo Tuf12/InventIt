@@ -4,19 +4,21 @@ InventIt is organized around one invention at a time, moving cleanly from **unde
 
 ## Two-view workspace
 
-The left rail lists **All inventions** at the top, every invention with its latest score in the middle, and usage + **Settings** at the bottom. Opening an invention shows two top-level views ([screens.md](screens.md)):
+The left rail lists **All inventions** at the top, every invention with its latest score in the middle, and usage + **Settings** at the bottom. Opening an invention shows two top-level views ([screens.md](screens.md)) plus an on-demand slide-out engineering drawer ([rd-co-engineer.md](rd-co-engineer.md)):
 
 1. **`Define & Show`** — Draw-first sketch studio + spoken walkthrough recorder (`ffmpeg`-trimmed MP4), persistent Invention Chat with `muse-ember-1.0`, and the inline four-block **Live Spec ("What Ember Understands")**.
 2. **`Viability Verdict`** — Structured, sourced viability readout (**Overall Verdict & Challenged Score**, **Real Need vs. Market Bloat**, **Patent Closeness**, **Ease of Bringing to Market & Likely Troubles**, and **Who Actually Needs It**), with one-click jumps back into chat to dispute or refine any point.
+3. **`R&D Workshop Drawer` (Brain 3)** — Slide-out engineering studio accessible across both views to dial in technical gaps (materials, manufacturing, dimensions, patent avoidance) and stage options into the Live Spec.
 
 ## Core parts
 
 - **Invention record.** List item holding title, one-sentence starter, latest Potential Score, Confidence, Preliminary flag, and previous score delta.
 - **Live invention spec.** Compact four-block source of truth (`Concept & mechanism`, `How it differs / Not this`, `Key constraints`, `Rejected paths`). Items are `Confirmed`, `Proposed`, or `Rejected`, controlled inline via Accept / Reject / Edit ([invention-spec.md](invention-spec.md)).
 - **Idea walkthrough video.** Draw first on optional patent-sheet views (`Perspective`, `Front`, `Side`, `Top`, `How it moves`) with no clock pressure, then record a spoken walkthrough with pointer/callout overlays—or upload an existing video. `ffmpeg` removes silence and static stretches, scales frames down, checks `POST /v1/responses/input_tokens` (`<= 200K`), and sends the compact MP4 to Ember ([show-the-idea.md](show-the-idea.md)).
-- **Invention chat.** One continuous thread per invention, displaying messages, watched clips, and mid-reasoning `recall_invention` pause beats.
+- **Invention chat (Brain 1).** One continuous thread per invention, displaying messages, watched clips, and mid-reasoning `recall_invention` pause beats.
 - **Invention memory.** Local SQLite store (`sqlite-vec` + `FTS5` with Ollama `nomic-embed-text`) holding `distinction`, `rejection`, `drift_correction`, `rationale`, and `video_grounding`, plus isolated `comparison_cards` ([invention-memory.md](invention-memory.md)). Synced deterministically to `spec_entry_id` and `spec_version`.
-- **Viability investigation & rating.** Guided pipeline ([viability-verdict.md](viability-verdict.md)) gathering Google Patents applications via SerpApi ([patent-search.md](patent-search.md)) and `web_search` product candidates, analyzing build/market paths, trouble spots, and buyer reality, and running a two-pass scored + challenged assessment ([rating.md](rating.md)).
+- **Viability investigation & rating (Brain 2).** Guided pipeline ([viability-verdict.md](viability-verdict.md)) gathering Google Patents applications via SerpApi ([patent-search.md](patent-search.md)) and `web_search` product candidates, analyzing build/market paths, trouble spots, and buyer reality, and running a two-pass scored + challenged assessment ([rating.md](rating.md)).
+- **R&D Co-Engineer Workshop (Brain 3).** Dedicated DFM, materials, and prototyping studio living in an isolated slide-out drawer ([rd-co-engineer.md](rd-co-engineer.md)). Employs automated gap triage, native `web_search`, `recall_invention`, and an "Adopt & Edit" bridge to turn low scores into confirmed specs. Conversations persist in `rd_messages`.
 - **Usage ledger.** Logs model id, input tokens, cached tokens, output tokens, and reasoning tokens from every `muse-ember-1.0` response and computes real USD spend.
 
 ## Cache-safe packet assembly
@@ -58,4 +60,6 @@ Detailed phases and exit gates live in [implementation-plan.md](implementation-p
 2. Live `POST /v1/responses` Ember service, usage ledger + `$8` warning, 4-block Live Spec inline controls, and Invention Memory (`sqlite-vec` + `FTS5` + `recall_invention`).
 3. Draw-first sketch board + spoken walkthrough recorder, `ffmpeg` silence/stillness cutter, `input_tokens` check, and Ember video watch into inline Spec proposals.
 4. Viability Investigation pipeline: Google Patents check, `web_search` Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It, and the two-pass Challenged Viability Score.
-5. Camera-ready visual polish, full multi-invention live run, usage reconciliation, and <=3-minute contest recording.
+5. Portfolio Relative Ranking & Macro Strategy Advisor: zero-token SQLite dossiers, neighborhood calibration, and macro portfolio chat.
+6. R&D Co-Engineer Workshop (Brain 3): slide-out engineering studio, automated gap triage, `web_search` + `recall_invention` tooling, and "Adopt & Edit" proposal bridge.
+7. Camera-ready visual polish, full multi-invention live run, usage reconciliation, and <=3-minute contest recording.

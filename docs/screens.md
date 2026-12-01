@@ -79,6 +79,28 @@ Every card includes a **Discuss / Challenge in Chat →** button that opens `Def
 
 ---
 
+## Slide-Out R&D Co-Engineer Workshop Drawer (Brain 3)
+
+The R&D Workshop Drawer slides out from the right over both **`Define & Show`** and **`Viability Verdict`** without modal pop-ups or screen transitions ([rd-co-engineer.md](rd-co-engineer.md)):
+
+### 1. Launch triggers
+- **Workspace Topbar:** Quick-launch `[🛠️ R&D Co-Engineer]` button available at any time.
+- **Scorecard Criteria:** Next to any criterion score (especially low or `null` scores): `[⚡ Dial in with Co-Engineer]`.
+- **Decision Pillars:** Beside **Critical Unknown** or **Biggest Risk**: `[⚡ Solve Unknown]`.
+- **Deep Dive Evidence Cards:** Beside Google Patent records (`[⚡ Design-Around in R&D]`) and competitor lookalikes (`[⚡ Troubleshoot Against This]`).
+
+### 2. Drawer layout
+- **Header & Scope Bar:** Names the invention, active Live Spec version, and indicates active tool access (`Ember web_search` + `recall_invention`).
+- **Verdict Gap Triage Bar & Side Issue View Window:** High-impact clickable action chips surfaced from low criteria, critical unknowns, and patent overlaps. Selecting a chip opens a **Side Issue View Window** just to the left of the R&D Drawer showing the full verdict finding and skeptical auditor note so the inventor can inspect the issue before choosing `Not Now`, `✎ Edit in Prompt`, or `⚡ Send to R&D Chat →`.
+- **Interactive Solution Thread:**
+  - Back-and-forth technical conversation with the R&D Co-Engineer (Brain 3).
+  - Comparative **Option Cards** displaying mechanical trade-offs: Materials, Standard Dimensions, DFM & Tooling Estimates, and Patent Workarounds.
+  - **`[⚡ Adopt to Live Spec]`** button: Directly stages the option as a proposal into the Live Spec.
+  - **`[✎ Edit & Adopt]`** button: Expands an inline form in the drawer allowing the inventor to tweak numbers or text before staging into the Live Spec.
+- **R&D Composer:** Freeform multi-line input for asking open-ended prototyping, dimensioning, or manufacturing questions.
+
+---
+
 ## Settings
 
 Settings covers connections and spend for the whole app:

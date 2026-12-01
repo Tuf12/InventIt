@@ -64,6 +64,29 @@ Calculates a `0–100` **Potential Score** and separate **Evidence Confidence** 
 
 ---
 
+## `R&D Workshop`: Dialing in the Engineering (Brain 3)
+
+The Viability Verdict often exposes critical technical gaps—unspecified materials, unknown dimensions, unverified manufacturing methods, and close patent overlaps. While Brain 1 anchors the spec and Brain 2 audits it, **Brain 3 (The R&D Co-Engineer)** acts as an inventive Design-for-Manufacturing (DFM) and prototyping collaborator ([rd-co-engineer.md](rd-co-engineer.md)).
+
+### The Tri-Brain Closed Reinforcement Loop
+
+InventIt operates across three coordinated AI personalities:
+1. **Brain 1: The Anchor & Scribe** (`chat.py` & `video_watch.py`) — Locks the concept, resists lookalikes, stages Live Spec proposals, and anchors confirmed facts into SQLite hybrid memory.
+2. **Brain 2: The Skeptical Judge** (`verdict.py`) — Audits viability with zero optimism bias, scores criteria ($0–10$), and uncovers critical unknowns and risks.
+3. **Brain 3: The R&D Co-Engineer** (`engineer.py`) — Brainstorms engineering solutions, calculates trade-offs, specifies standard dimensions, and formulates design-arounds.
+
+Together they form a closed reinforcement loop: **Diagnose (Judge) → Solve & Dial In (Co-Engineer) → Adopt & Edit → Commit to Spec (Scribe) → Re-evaluate (Judge)**.
+
+### Slide-out R&D Workshop Drawer
+
+Accessible via the workspace header or contextual triggers on the Scorecard and Deep Dive cards (`[⚡ Dial in with Co-Engineer]`), the R&D Drawer provides:
+- **Automated Verdict Gap Triage:** Scans SQLite for unscored/low criteria ($<7$), critical unknowns, biggest risks, and close patents, presenting them as clickable **Action Chips** (e.g. `[🔴 Solve: Feasibility (Missing Material)]`).
+- **Real-World & Memory Grounding:** Employs native `web_search` for standard dimensions (e.g. standard HVAC register openings, fastener pitches) and resin thermal specs, while querying `recall_invention` to strictly respect previously ruled-out paths.
+- **The "Adopt & Edit" Option Bridge:** Delivers structured comparative **Option Cards** (materials, tolerances, DFM processes, tooling costs, and patent avoidance) with **`[⚡ Adopt to Live Spec]`** and **`[✎ Edit & Adopt]`** action buttons. Adopted options stage safely into the Live Spec for final review.
+- **Data Isolation & 8-Turn History:** Conversations live in a dedicated `rd_messages` table with an 8-turn verbatim tail plus semantic retrieval, keeping discussions deep yet token-lean (<1,800 tokens/turn).
+
+---
+
 ## Out of scope for the product
 
 - Decorative analytics chart dashboards with no grounded spec or evidence workflow.

@@ -24,6 +24,14 @@ from inventit.adapters.patent import patent_status
 from inventit.adapters.video import VideoProcessingError, video_status
 from inventit.chat import run_chat_turn
 from inventit.config import load_settings
+from inventit.engineer import (
+    adopt_rd_option_to_spec,
+    clear_rd_messages,
+    dismiss_rd_message_options,
+    get_invention_rd_triage,
+    list_rd_messages,
+    run_rd_chat_turn,
+)
 from inventit.memory import build_identity_frame, list_invention_memories
 from inventit.migrate import applied_versions, connect
 from inventit.portfolio import (
@@ -191,6 +199,20 @@ class PortfolioChatPayload(BaseModel):
     reasoning_effort: str = Field(default="low", max_length=16)
 
 
+class RDChatPayload(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+    gap_context: dict[str, Any] | None = None
+    reasoning_effort: str = Field(default="medium", max_length=16)
+
+
+class RDAdoptPayload(BaseModel):
+    option_id: str = Field(..., min_length=1, max_length=64)
+    message_id: str | None = Field(default=None, max_length=64)
+    custom_text: str | None = Field(default=None, max_length=2000)
+    custom_reason: str | None = Field(default=None, max_length=1000)
+    target_block: str | None = Field(default=None, max_length=64)
+
+
 # --- Routes ---
 
 
@@ -353,6 +375,112 @@ def api_invention_chat(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except EmberCallError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+# --- Brain 3: R&D Co-Engineer Workshop Endpoints ---
+
+
+@app.get("/api/inventions/{invention_id}/rd/triage")
+def api_get_rd_triage(
+    invention_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    try:
+        return get_invention_rd_triage(db, invention_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/inventions/{invention_id}/rd/messages")
+def api_get_rd_messages(
+    invention_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    return {
+        "invention_id": invention_id,
+        "messages": list_rd_messages(db, invention_id),
+    }
+
+
+@app.delete("/api/inventions/{invention_id}/rd/messages")
+def api_clear_rd_messages(
+    invention_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    clear_rd_messages(db, invention_id)
+    return {"status": "cleared", "invention_id": invention_id}
+
+
+@app.post("/api/inventions/{invention_id}/rd/chat")
+def api_invention_rd_chat(
+    invention_id: str,
+    payload: RDChatPayload,
+    request: Request,
+) -> dict[str, Any]:
+    cfg, db = _get_ctx(request)
+    try:
+        res = run_rd_chat_turn(
+            db,
+            invention_id=invention_id,
+            message=payload.message,
+            gap_context=payload.gap_context,
+            reasoning_effort=payload.reasoning_effort,
+            settings=cfg,
+        )
+        return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmberKeyMissingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EmberCallError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/inventions/{invention_id}/rd/adopt")
+def api_invention_rd_adopt(
+    invention_id: str,
+    payload: RDAdoptPayload,
+    request: Request,
+) -> dict[str, Any]:
+    cfg, db = _get_ctx(request)
+    try:
+        res = adopt_rd_option_to_spec(
+            db,
+            invention_id=invention_id,
+            option_id=payload.option_id,
+            message_id=payload.message_id,
+            custom_text=payload.custom_text,
+            custom_reason=payload.custom_reason,
+            target_block=payload.target_block,
+            settings=cfg,
+        )
+        return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/inventions/{invention_id}/rd/messages/{message_id}/dismiss-options")
+def api_invention_rd_dismiss_options(
+    invention_id: str,
+    message_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    try:
+        return dismiss_rd_message_options(
+            db,
+            invention_id=invention_id,
+            message_id=message_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.put("/api/inventions/{invention_id}/sketch-sheet")

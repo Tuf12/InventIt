@@ -347,15 +347,35 @@ MARKET_BLOAT_SCHEMA: dict[str, Any] = {
 }
 
 
+# --- Idea-Stage Calibration Contract (Shared across Verdict & Scoring Steps) ---
+
+IDEA_STAGE_CALIBRATION_CONTRACT = """IDEA-STAGE VIABILITY CALIBRATION CONTRACT:
+InventIt evaluates EARLY-STAGE INVENTION IDEAS to answer one core question: "Is this product concept inherently worth bringing to market if executed?"
+At this stage, the inventor has an idea (plus any mechanism, DFM, BOM, or target-wedge details locked into <invention_identity>, such as options adopted from the R&D Co-Engineer).
+1. NEVER PENALIZE MISSING DOWNSTREAM EXECUTION TRACTION:
+   - Nobody at the idea stage has buyers lined up, named pilot customers, signed LOIs, formal vendor/factory RFQ quotes, or completed physical lab/wear/shrinkage test reports.
+   - NEVER lower any criterion score—and NEVER set `biggest_risk`—merely because buyers/pilots are not yet signed, vendor quotes are not yet obtained, or a physical prototype has not yet been built and tested.
+2. GRADE INTRINSIC PRODUCT, PHYSICS & MARKET PLAUSIBILITY ON PAPER:
+   - `problem_need` & `market_potential`: Grade how real, painful, and frequent the problem is for its natural target demographic and whether real money is spent in this category—even if the inventor has not yet locked a named customer or pilot. Credit a sharp beachhead buyer wedge when confirmed in <invention_identity>.
+   - `economic_viability`: Grade BOM/manufacturing cost plausibility vs. competitor retail price anchors (can a product of this part count, material, and DFM process plausibly be made and sold with healthy margin?). Credit grounded DFM/BOM/price math in <invention_identity> without demanding a third-party factory quote.
+   - `feasibility`: Grade whether established physics, materials, and standard manufacturing processes can reliably produce this mechanism without fatal traps. Normal shop-floor dial-in tasks (mold shrinkage compensation, final seal durometer tuning, cycle-life bench testing) are routine R&D steps, NOT heavy feasibility penalties.
+   - `patentability`: Grade strictly from the supplied Google Patents sample (`0` to `10`). When all checked Google Patents records are distant with a clear mechanical fork, score `patentability` high (`7.5`–`9.0`) on the sampled evidence—NEVER null or slash `patentability` just because 5 SerpApi records are not an exhaustive legal FTO search. Leave `patentability` `null` ONLY when zero patent records were evaluated.
+   - `development_readiness` (Spec & engineering clarity): Grade (`0` to `10`) strictly on how clearly the mechanism, materials, dimensions, DFM path, and target wedge are defined ON PAPER in <invention_identity> and walkthroughs to start building a prototype—NEVER require an already-built physical prototype or physical test data to score `7`–`10`.
+3. KEEP GENUINE CONCEPT DEALBREAKERS STRICT:
+   - Still score strictly low when the idea itself has an intrinsic flaw: e.g., a cheap existing product already solves 90%+ of the exact pain (`differentiation`, `practical_advantage`), a published patent closely anticipates the mechanism (`patentability`), physics/safety/regulatory walls make the design unworkable (`feasibility`), or intrinsic BOM complexity fundamentally exceeds what buyers pay for the job (`economic_viability`)."""
+
+
 # --- Step 3: Ease of Bringing to Market & Likely Troubles ---
 
-EASE_TROUBLES_STEP_INSTRUCTIONS = """TASK: VIABILITY VERDICT STEP 3 — EASE OF BRINGING TO MARKET & LIKELY TROUBLES
+EASE_TROUBLES_STEP_INSTRUCTIONS = f"""TASK: VIABILITY VERDICT STEP 3 — EASE OF BRINGING TO MARKET & LIKELY TROUBLES
 Evaluate the ACTUAL mechanism confirmed in <invention_identity> and <walkthrough_and_memory_anchors>—never substitute a neighbor product's simple shell.
 - Invoke `recall_invention` if any part geometry, seal, actuator, material constraint, or rejected branch needs verification.
-- Cover three concrete areas:
-  1. `build_and_manufacturing`: How hard THIS specific mechanism is to prototype and manufacture, naming what drives difficulty (custom tooling, moving-part tolerances, sealing, materials, assembly).
-  2. `realistic_paths_to_market`: Which commercialization routes fit the evidence (e.g. small CNC/3D-printed direct batch, kit, shop partner already making neighbor hardware, licensing to an existing brand) and why.
-  3. `likely_troubles`: Concrete physics/wear bottlenecks, unit-cost squeezes, regulatory/safety hurdles, and open engineering assumptions from <open_assumptions> that must be tested on a bench."""
+- Cover three concrete areas from an IDEA-STAGE perspective:
+  1. `build_and_manufacturing`: How easy or hard THIS specific mechanism is to prototype and manufacture (part count, standard resins/alloys, custom tooling vs. off-the-shelf components, sealing, assembly). Credit concrete materials, tolerances, and DFM choices confirmed in <invention_identity>.
+  2. `realistic_paths_to_market`: Which commercialization routes fit the concept best (e.g. low-cavity MUD injection batch, small CNC/3D-printed direct batch, B2B trade pack, kit, shop partner, or licensing to an existing brand) and why.
+  3. `likely_troubles`: Concrete physics/wear bottlenecks, intrinsic BOM-vs-price squeezes, regulatory/safety gates, and open paper-design questions from <open_assumptions> that can be dialed in with the R&D Co-Engineer or tested on a cheap first bench build. Do NOT frame "lack of existing factory quotes or signed buyers" as a flaw of the invention.
+
+{IDEA_STAGE_CALIBRATION_CONTRACT}"""
 
 EASE_AND_TROUBLES_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -421,13 +441,15 @@ EASE_AND_TROUBLES_SCHEMA: dict[str, Any] = {
 
 # --- Step 4: Who Actually Needs It & Demand Reality ---
 
-WHO_NEEDS_IT_STEP_INSTRUCTIONS = """TASK: VIABILITY VERDICT STEP 4 — WHO ACTUALLY NEEDS IT & DEMAND REALITY
-Identify who truly needs THIS invention without swapping in the mass-market buyer of a superficial lookalike gadget.
-- Stay locked on the user, environment, and workflow in <invention_identity> and <invention_guardrails>. If the Confirmed Spec has not locked a specific buyer yet, say so explicitly and distinguish confirmed constraints from open buyer hypotheses.
+WHO_NEEDS_IT_STEP_INSTRUCTIONS = f"""TASK: VIABILITY VERDICT STEP 4 — WHO ACTUALLY NEEDS IT & DEMAND REALITY
+Identify who truly needs THIS invention without swapping in the mass-market buyer of a superficial lookalike gadget when the mechanism does not fit them.
+- Honor all user, environment, and workflow constraints in <invention_identity> and <invention_guardrails>. If the inventor has not yet specified a narrow buyer persona in the Spec, identify the strongest natural beachhead demographic/trade that suffers this exact pain rather than penalizing the idea for lacking a pre-locked buyer or signed pilot.
 - Cover:
-  1. `target_buyer_reality`: Who experiences this exact pain acutely, and how the realistic path-to-market (direct small batch vs. shop partner vs. licensing) shapes the first buyer.
-  2. `adoption_friction`: Concrete reasons that person might hesitate to switch from their current habit or cheap workaround.
-  3. `directional_demand_signal`: Read verified competitor prices and review activity strictly as a directional signal that people spend money on this problem—NEVER present review counts as a headcount census, and label thin product evidence honestly as a thin signal."""
+  1. `target_buyer_reality`: Who experiences this exact pain acutely, what beachhead segment is most compelling, and how the realistic path-to-market (direct small batch, B2B trade pack, shop partner, or licensing) shapes that first buyer.
+  2. `adoption_friction`: Concrete workflow or habit reasons that buyer might hesitate to switch from their current workaround (and what product traits overcome that friction). Never treat "inventor hasn't signed a pilot customer yet" as market weakness.
+  3. `directional_demand_signal`: Read verified competitor prices and review activity strictly as a directional signal that people spend money solving this problem—NEVER present review counts as a headcount census, and label thin product evidence honestly as a thin signal.
+
+{IDEA_STAGE_CALIBRATION_CONTRACT}"""
 
 WHO_NEEDS_IT_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -454,33 +476,49 @@ WHO_NEEDS_IT_SCHEMA: dict[str, Any] = {
 
 # --- Step 5: Two-Pass Challenged Viability Score ---
 
+_CRITERION_RUBRIC_HINTS: dict[str, str] = {
+    "problem_need": "0-10: How real, acute, frequent, and costly the underlying problem is for its natural user segment (never dock because no buyer/pilot is signed yet).",
+    "differentiation": "0-10: How meaningfully distinct the mechanism/solution is vs. verified existing products and workarounds (low if cheap existing products already do 90%+ of the job).",
+    "patentability": "0-10 or null: Mechanistic separation across the evaluated Google Patents sample (7.5-9.0 if all checked records are distant with clear mechanical forks; null ONLY if zero patent records were evaluated—never null or dock merely because SerpApi checked a 5-patent sample).",
+    "feasibility": "0-10: Whether physics, materials, and standard manufacturing processes can reliably build this mechanism without fatal traps (routine mold-shrinkage or bench tuning is normal, not a heavy penalty).",
+    "market_potential": "0-10 or null: Directional demand, addressable user base, and willingness-to-pay in this problem space (credit a clear beachhead wedge; never dock for lacking signed buyers/LOIs).",
+    "economic_viability": "0-10 or null: Plausibility of BOM + manufacturing unit cost vs. realistic selling price and competitor price anchors (credit grounded DFM/cost specs in <invention_identity>; never demand formal vendor RFQ quotes).",
+    "practical_advantage": "0-10 or null: Whether this gives users a clear workflow, cost, safety, durability, or speed advantage over what they use today.",
+    "development_readiness": "0-10 (Spec & engineering clarity): How clearly the mechanism, materials, key dimensions, DFM path, and target wedge are locked in ON PAPER to start prototyping (solvable via Live Spec / R&D Co-Engineer; NEVER require an already-built physical prototype or lab test data).",
+}
+
 
 def _build_criteria_schema(*, include_challenge_note: bool) -> dict[str, Any]:
     props: dict[str, Any] = {}
     req: list[str] = []
-    item_props: dict[str, Any] = {
-        "score": {
-            "anyOf": [{"type": "number"}, {"type": "null"}],
-            "description": "Score from 0 to 10 based strictly on gathered evidence, or null if unsupported/unknown.",
-        },
-        "rationale": {
-            "type": "string",
-            "description": "Concise evidence-cited reason for this score (or why it remains unscored).",
-        },
-    }
-    item_req = ["score", "rationale"]
-    if include_challenge_note:
-        item_props["challenge_note"] = {
-            "type": "string",
-            "description": "What the Challenge Pass verified, lowered, raised, or cleared on this criterion.",
-        }
-        item_req.append("challenge_note")
 
-    for key, _label, _weight in CRITERIA_SPECS:
+    for key, label, _weight in CRITERIA_SPECS:
+        rubric_desc = _CRITERION_RUBRIC_HINTS.get(
+            key,
+            "Score from 0 to 10 based strictly on gathered evidence, or null if unsupported/unknown.",
+        )
+        item_props: dict[str, Any] = {
+            "score": {
+                "anyOf": [{"type": "number"}, {"type": "null"}],
+                "description": f"{label} — {rubric_desc}",
+            },
+            "rationale": {
+                "type": "string",
+                "description": "Concise evidence-cited reason for this score (or why it remains unscored).",
+            },
+        }
+        item_req = ["score", "rationale"]
+        if include_challenge_note:
+            item_props["challenge_note"] = {
+                "type": "string",
+                "description": "What the Challenge Pass verified, lowered, raised (e.g. removing unfair late-stage traction penalties), or cleared on this criterion.",
+            }
+            item_req.append("challenge_note")
+
         props[key] = {
             "type": "object",
-            "properties": dict(item_props),
-            "required": list(item_req),
+            "properties": item_props,
+            "required": item_req,
             "additionalProperties": False,
         }
         req.append(key)
@@ -493,12 +531,14 @@ def _build_criteria_schema(*, include_challenge_note: bool) -> dict[str, Any]:
     }
 
 
-SCORE_PASS1_INSTRUCTIONS = """TASK: VIABILITY VERDICT STEP 5 (PASS 1) — EVIDENCE-WEIGHTED CRITERION SCORING
+SCORE_PASS1_INSTRUCTIONS = f"""TASK: VIABILITY VERDICT STEP 5 (PASS 1) — EVIDENCE-WEIGHTED IDEA-STAGE CRITERION SCORING
 Score each of the 8 viability criteria from `0` to `10` strictly from <invention_identity>, <invention_guardrails>, and <gathered_verdict_evidence>.
 - DO NOT invent a total score—Python calculates the weighted total and confidence.
-- UNSUPPORTED CRITERIA MUST STAY `null`: Never put a middling `5` to fill a gap. If Google Patents records were not evaluated, `patentability.score` MUST be `null`. If market/product checks have not run, external market criteria MUST be `null`.
-- Weight commercial reality honestly: if a cheap existing product already solves 90%+ of the pain, `differentiation` and `practical_advantage` must be low even if `feasibility` is high.
-- Honor every active `drift_correction` (including inventor criterion disputes) and `rejection` guardrail."""
+- UNSUPPORTED CRITERIA MUST STAY `null`: Never put a middling `5` to fill a missing pipeline step. If Google Patents records were not evaluated (`0` records), `patentability.score` MUST be `null`. If market/product checks have not run, external market criteria MUST be `null`.
+- Weight commercial reality honestly: if a cheap existing product already solves 90%+ of the pain, `differentiation` and `practical_advantage` must be low even if `feasibility` is high. Conversely, when a concept solves a real gap with simple physics, clean patent separation, and plausible BOM economics, reward it with strong scores (`7`–`9`)!
+- Honor every active `drift_correction` (including inventor criterion disputes) and `rejection` guardrail.
+
+{IDEA_STAGE_CALIBRATION_CONTRACT}"""
 
 SCORE_PASS1_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -526,14 +566,18 @@ SCORE_PASS1_SCHEMA: dict[str, Any] = {
     "additionalProperties": False,
 }
 
-SCORE_CHALLENGE_INSTRUCTIONS = """TASK: VIABILITY VERDICT STEP 5 (PASS 2) — SKEPTICAL CHALLENGE PASS
+SCORE_CHALLENGE_INSTRUCTIONS = f"""TASK: VIABILITY VERDICT STEP 5 (PASS 2) — CALIBRATED SKEPTICAL CHALLENGE PASS
 You are auditing Pass 1's criterion scores against <challenge_audit_packet> (`drift_correction` records, inventor criterion disputes, `rejection` boundaries, and `unverified_assumptions`).
-Check every criterion for four failure modes:
-1. Optimism bias: Did Pass 1 give generous Differentiation, Practical Advantage, or Market Potential despite a cheap existing product or thin demand evidence?
-2. Neighbor substitution: Did Pass 1 grade a familiar lookalike's simple shell or mass-market buyer instead of THIS invention's confirmed mechanism and user?
+Check every criterion for five failure modes (both over-optimism AND unfair late-stage gatekeeping):
+1. Optimism bias on real dealbreakers: Did Pass 1 give generous Differentiation, Practical Advantage, or Economic Viability despite a cheap existing product solving 90%+ of the pain, severe physics/regulatory walls, or upside-down BOM unit economics?
+2. Neighbor substitution: Did Pass 1 grade a familiar lookalike's simple shell or mismatched buyer instead of THIS invention's confirmed mechanism and workflow?
 3. Ignored disputes or guardrails: Did Pass 1 overlook an inventor `drift_correction` / `rating_dispute` or re-assume a `rejection` branch?
-4. Guessed unknowns: Did Pass 1 assign a numeric score where real evidence is missing (e.g., `patentability` without patent records)? Set unsupported criteria to `null`.
-Adjust or confirm each criterion (`0` to `10` or `null`), explain what you challenged in `challenge_note`, and state the candid `verdict_label` (`"Worth pursuing"`, `"Proceed with caution"`, or `"Needs a rethink"`), `pursuit_summary`, `strongest_attribute`, `biggest_risk`, `critical_unknown`, and one concrete `next_action` (never generic "do more research")."""
+4. Guessed missing pipeline steps: Did Pass 1 invent a numeric score where a pipeline step never ran (e.g., `patentability` with 0 patent records)? Note: If Google Patents DID evaluate records (e.g. 5 records), keep `patentability` numeric—NEVER null or slash it merely because 5 records are not a full legal FTO search!
+5. Unfair late-stage traction penalties (RAISE WHEN FOUND): Did Pass 1 dock `market_potential`, `problem_need`, `economic_viability`, `feasibility`, or `development_readiness` (Spec & engineering clarity) because the inventor lacks signed buyers/pilots, formal vendor RFQ quotes, or a physical prototype/test report? If so, RAISE those scores to reflect intrinsic idea-stage viability and paper-spec clarity!
+
+Adjust or confirm each criterion (`0` to `10` or `null`), explain what you challenged or corrected in `challenge_note`, and state the candid `verdict_label` (`"Worth pursuing"`, `"Proceed with caution"`, or `"Needs a rethink"`), `pursuit_summary`, `strongest_attribute`, `biggest_risk` (must be an intrinsic product/market/physics/patent risk, NEVER "no signed buyer or vendor quote yet"), `critical_unknown`, and one concrete `next_action` (e.g. dialing in a specific gap in R&D Co-Engineer or running a cheap $50 validation check—never generic "do more research").
+
+{IDEA_STAGE_CALIBRATION_CONTRACT}"""
 
 SCORE_CHALLENGE_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -1682,7 +1726,10 @@ def run_challenged_score_step(
         audit_lines.append("  (No drift_correction or rejection rows recorded yet; audit strictly against Confirmed Spec.)")
 
     if combined_assumptions:
-        audit_lines.append("  Unverified assumptions flagged during reasoning (do NOT treat as confirmed strengths):")
+        audit_lines.append(
+            "  Open paper-spec questions & downstream validation items (do NOT invent unconfirmed mechanism parts; "
+            "however, do NOT penalize inherent viability scores for downstream post-idea steps like vendor quotes, pilot contracts, or physical bench tests):"
+        )
         for ua in combined_assumptions[:12]:
             audit_lines.append(f"    - {ua}")
 

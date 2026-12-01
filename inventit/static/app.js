@@ -56,7 +56,7 @@
     { key: "market_potential", label: "Market potential", weight: 15 },
     { key: "economic_viability", label: "Economic viability", weight: 10 },
     { key: "practical_advantage", label: "Practical advantage", weight: 10 },
-    { key: "development_readiness", label: "Development readiness", weight: 10 },
+    { key: "development_readiness", label: "Spec & engineering clarity", weight: 10 },
   ];
 
   const SHEET_VIEWS = [
@@ -123,6 +123,18 @@
     advisorOpen: false,
     portfolioChatSending: false,
     pendingPortfolioMessage: "",
+    // Phase 6: R&D Co-Engineer Workshop (Brain 3)
+    rdDrawerOpen: false,
+    rdTriage: null,
+    rdMessages: [],
+    rdChatSending: false,
+    rdPendingMessage: "",
+    rdInspectedGap: null,
+    rdActiveGapFocus: null,
+    rdEditingOptionId: null,
+    rdAdoptingOptionId: null,
+    rdToast: null,
+    highlightedSpecEntryId: null,
   };
 
   const studio = {
@@ -244,8 +256,16 @@
           state.editingEntryId = null;
           state.disputingCriterionKey = null;
           state.showCustomPatentQuery = false;
+          state.rdInspectedGap = null;
+          state.rdActiveGapFocus = null;
+          state.rdToast = null;
+          state.highlightedSpecEntryId = null;
           state.activeDetail = await apiFetch(`/api/inventions/${encodeURIComponent(invId)}`);
           loadStudioForDetail(state.activeDetail);
+          fetchRDTriage(invId);
+          if (state.rdDrawerOpen) {
+            fetchRDMessages(invId);
+          }
         } catch (err) {
           showError(err.message);
           state.screen = "list";
@@ -261,6 +281,7 @@
     }
 
     stopActiveRecordingCleanup(true);
+    closeRDDrawer();
     state.screen = "list";
     state.activeInventionId = null;
     renderAll();
@@ -882,6 +903,11 @@
     renderSpecPanel(detail);
     renderScoreView(detail, emberOk);
     renderEvidenceView(detail, emberOk, patentOk);
+
+    renderRDTriageBadge();
+    if (state.rdDrawerOpen) {
+      renderRDDrawer();
+    }
   }
 
   // --- Sketch Studio & Walkthrough Recorder Engine ---
@@ -2204,11 +2230,17 @@
                   ? `<p class="spec-entry-text spec-entry-removal-text"><em>Proposes removing this entry from spec</em></p>`
                   : `<p class="spec-entry-text">${escapeHtml(entry.text)}</p>`;
 
+                const sourceLabel =
+                  entry.source === "rd_co_engineer"
+                    ? "🛠️ R&D Co-Engineer"
+                    : entry.source;
+                const isHighlighted = state.highlightedSpecEntryId === entry.id;
+
                 return `
-                  <article class="spec-entry-card ${entry.status === "proposed" ? "proposed" : ""}">
+                  <article id="spec-entry-card-${escapeHtml(entry.id)}" class="spec-entry-card ${entry.status === "proposed" ? "proposed" : ""} ${isHighlighted ? "highlighted" : ""}">
                     <div class="spec-entry-top">
                       <span class="badge ${badgeClass}">${escapeHtml(badgeLabel)}</span>
-                      <span class="spec-entry-source">${escapeHtml(entry.source)} · v${entry.spec_version}</span>
+                      <span class="spec-entry-source">${escapeHtml(sourceLabel)} · v${entry.spec_version}</span>
                     </div>
                     ${conflictHtml}
                     ${textHtml}
@@ -2513,6 +2545,7 @@
           <div class="criterion-row-footer">
             <button type="button" class="btn-ghost" data-open-dispute="${escapeHtml(c.key)}">⚑ Dispute Score</button>
             <button type="button" class="btn-ghost" data-discuss-kind="criterion" data-discuss-key="${escapeHtml(c.key)}" data-discuss-label="${escapeHtml(c.label)}" data-discuss-prompt="${escapeHtml(discussPrompt)}" data-discuss-topic="${escapeHtml(discussPrompt)}">Discuss in Chat →</button>
+            <button type="button" class="btn-ghost rd-dial-in-btn" data-rd-trigger="criterion" data-rd-key="${escapeHtml(c.key)}" data-rd-label="${escapeHtml(c.label)}" data-rd-score="${escapeHtml(String(scoreVal ?? ''))}" data-rd-snippet="${escapeHtml(cData ? (cData.challenge_note || cData.rationale || '') : '')}" title="Dial in engineering solutions with R&D Co-Engineer">🛠️ Dial in in R&D</button>
           </div>
           ${disputeFormHtml}
         </article>
@@ -2653,6 +2686,9 @@
               <button type="button" class="pillar-action-btn pillar-btn-chat" data-discuss-kind="pillar" data-discuss-key="biggest_risk" data-discuss-label="Decision Pillar: Biggest Risk" data-discuss-prompt="${escapeHtml(riskPrompt)}" data-discuss-topic="${escapeHtml(riskPrompt)}" title="Discuss engineering workarounds with Ember in Chat">
                 <span><span>💬</span> Discuss in Chat</span><span>→</span>
               </button>
+              <button type="button" class="pillar-action-btn pillar-btn-rd" data-rd-trigger="pillar" data-rd-key="biggest_risk" data-rd-label="Biggest Risk" data-rd-snippet="${escapeHtml(riskSnippet)}" title="Mitigate this risk with R&D Co-Engineer">
+                <span><span>🛠️</span> Dial in in R&D</span><span>→</span>
+              </button>
             </div>
           </div>
           <div class="pillar-box pillar-unknown">
@@ -2664,6 +2700,9 @@
               </button>
               <button type="button" class="pillar-action-btn pillar-btn-chat" data-discuss-kind="pillar" data-discuss-key="critical_unknown" data-discuss-label="Decision Pillar: Critical Unknown" data-discuss-prompt="${escapeHtml(unkPrompt)}" data-discuss-topic="${escapeHtml(unkPrompt)}" title="Design a validation bench test with Ember in Chat">
                 <span><span>💬</span> Discuss in Chat</span><span>→</span>
+              </button>
+              <button type="button" class="pillar-action-btn pillar-btn-rd" data-rd-trigger="pillar" data-rd-key="critical_unknown" data-rd-label="Critical Unknown" data-rd-snippet="${escapeHtml(unkSnippet)}" title="Solve this unknown with R&D Co-Engineer">
+                <span><span>🛠️</span> Dial in in R&D</span><span>→</span>
               </button>
             </div>
           </div>
@@ -3179,6 +3218,7 @@
               activeStep === "patents" ? "Checking Patents…" : "↻ Refresh Patents"
             }</button>
             <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="patents" data-discuss-label="Google Patents Closeness" data-discuss-prompt="Regarding patent closeness: " data-discuss-topic="Regarding patent closeness: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm rd-dial-in-btn" data-rd-trigger="verdict_section" data-rd-key="patents" data-rd-label="Google Patents Prior Art" data-rd-snippet="Prior art patent overlap" title="Design around close prior art with R&D Co-Engineer">🛠️ Design-Around in R&D</button>
           </div>
         </div>
         ${patBodyHtml}
@@ -3195,6 +3235,7 @@
               activeStep === "market_bloat" ? "Searching Web…" : "↻ Refresh Market Check"
             }</button>
             <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="market_bloat" data-discuss-label="Real Need vs. Market Bloat" data-discuss-prompt="Regarding Real Need vs. Market Bloat: " data-discuss-topic="Regarding Real Need vs. Market Bloat: ">Challenge in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm rd-dial-in-btn" data-rd-trigger="verdict_section" data-rd-key="market_bloat" data-rd-label="Real Need vs. Market Bloat" data-rd-snippet="Competitor overlap and market bloat" title="Troubleshoot competitor overlap with R&D Co-Engineer">🛠️ Troubleshoot in R&D</button>
           </div>
         </div>
         ${mktBodyHtml}
@@ -3216,6 +3257,7 @@
               activeStep === "ease_and_troubles" ? "Evaluating Build…" : "↻ Refresh Build &amp; Troubles"
             }</button>
             <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="ease_and_troubles" data-discuss-label="Manufacturing & Likely Troubles" data-discuss-prompt="Regarding manufacturing & likely troubles: " data-discuss-topic="Regarding manufacturing & likely troubles: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm rd-dial-in-btn" data-rd-trigger="verdict_section" data-rd-key="ease_and_troubles" data-rd-label="Manufacturing & Likely Troubles" data-rd-snippet="Manufacturing difficulty and traps" title="Dial in materials and manufacturing with R&D Co-Engineer">🛠️ Dial in DFM</button>
           </div>
         </div>
         ${easeBodyHtml}
@@ -3232,6 +3274,7 @@
               activeStep === "who_needs_it" ? "Evaluating Buyer…" : "↻ Refresh Buyer Check"
             }</button>
             <button type="button" class="btn btn-secondary btn-sm" data-discuss-kind="verdict_section" data-discuss-key="who_needs_it" data-discuss-label="Who Actually Needs This Invention" data-discuss-prompt="Regarding who actually needs this invention: " data-discuss-topic="Regarding who actually needs this invention: ">Discuss in Chat →</button>
+            <button type="button" class="btn btn-secondary btn-sm rd-dial-in-btn" data-rd-trigger="verdict_section" data-rd-key="who_needs_it" data-rd-label="Target Buyer Wedge &amp; Unit Economics" data-rd-snippet="Target beachhead demographic, workflow fit, and unit economics" title="Dial in target buyer wedge and unit economics with R&D Co-Engineer">🛠️ Dial in Buyer Wedge</button>
           </div>
         </div>
         ${whoBodyHtml}
@@ -3240,6 +3283,673 @@
 
     const stackEl = $("verdict-stack");
     if (stackEl) stackEl.innerHTML = stackHtml;
+  }
+
+  // --- Phase 6: R&D Co-Engineer Workshop (Brain 3) Functions ---
+
+  async function fetchRDTriage(inventionId) {
+    if (!inventionId) return null;
+    try {
+      const res = await apiFetch(`/api/inventions/${encodeURIComponent(inventionId)}/rd/triage`);
+      state.rdTriage = res;
+      renderRDTriageBadge();
+      return res;
+    } catch (err) {
+      console.warn("Failed to fetch RD triage:", err);
+      return null;
+    }
+  }
+
+  function renderRDTriageBadge() {
+    const badge = $("rd-topbar-gap-badge");
+    if (!badge) return;
+    const count = (state.rdTriage && state.rdTriage.gaps_count) || 0;
+    if (count > 0) {
+      badge.textContent = String(count);
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+
+  async function fetchRDMessages(inventionId) {
+    if (!inventionId) return [];
+    try {
+      const res = await apiFetch(`/api/inventions/${encodeURIComponent(inventionId)}/rd/messages`);
+      state.rdMessages = res.messages || [];
+      return state.rdMessages;
+    } catch (err) {
+      console.warn("Failed to fetch RD messages:", err);
+      return [];
+    }
+  }
+
+  function resolveRichGapForContext(gapContext) {
+    if (!gapContext) return null;
+    const gaps = (state.rdTriage && state.rdTriage.gaps) || [];
+
+    // 1. Try matching against detected triage gaps first
+    const matched = gaps.find((g) => {
+      if (gapContext.gap_id && g.gap_id === gapContext.gap_id) return true;
+      if (gapContext.category === "criterion" && gapContext.criterion_key && g.criterion_key === gapContext.criterion_key) {
+        return true;
+      }
+      if (gapContext.category === "pillar" && gapContext.criterion_key === "critical_unknown" && g.gap_id === "critical_unknown") {
+        return true;
+      }
+      if (gapContext.category === "pillar" && gapContext.criterion_key === "biggest_risk" && g.gap_id === "biggest_risk") {
+        return true;
+      }
+      return false;
+    });
+    if (matched) return matched;
+
+    // 2. Otherwise enrich from state.activeDetail (e.g. scored criterion >= 7 or Evidence Deep Dive section)
+    const detail = state.activeDetail || {};
+    const ass = detail.latest_assessment || {};
+    const reports = detail.verdict_reports || {};
+    const key = gapContext.criterion_key || "";
+
+    if (gapContext.category === "criterion" && key) {
+      const cMeta = CRITERIA_META.find((c) => c.key === key);
+      const cData = (ass.criteria && ass.criteria[key]) || {};
+      const label = (cMeta && cMeta.label) || gapContext.title || key;
+      const weight = cMeta ? cMeta.weight : 10;
+      const sc = cData.score != null ? cData.score : null;
+      return {
+        gap_id: `manual_crit_${key}`,
+        category: "criterion",
+        category_label: "Scorecard Criterion",
+        severity: sc == null || sc < 5 ? "high" : sc < 7 ? "medium" : "low",
+        criterion_key: key,
+        title: label,
+        status_badge: sc != null ? `${sc}/10 · ${weight}% weight` : `Unscored · ${weight}% weight`,
+        chip_label: gapContext.chip_label || `🛠️ ${label}`,
+        issue_summary: cData.rationale || gapContext.context_snippet || "Inspect and refine this criterion in R&D.",
+        auditor_note: cData.challenge_note || "",
+        suggested_prompt: `Help strengthen '${label}'${sc != null ? ` (currently ${sc}/10)` : ""}: What concrete engineering, DFM, or market-wedge specifications can we lock into the Live Spec?`,
+        problem_statement: gapContext.problem_statement || `Strengthen '${label}': ${cData.rationale || ""} ${cData.challenge_note || ""}`.trim(),
+        context_snippet: cData.challenge_note || cData.rationale || gapContext.context_snippet || "",
+      };
+    }
+
+    if (gapContext.category === "verdict_section" && key) {
+      const rep = reports[key] || {};
+      const payload = rep.payload || {};
+      let summary = rep.summary_text || gapContext.context_snippet || "";
+      let auditor = "";
+      if (key === "ease_and_troubles") {
+        summary = payload.build_and_manufacturing || summary;
+        const troubles = Array.isArray(payload.likely_troubles) ? payload.likely_troubles : [];
+        if (troubles.length > 0) {
+          auditor = `Flagged trouble spots: ${troubles.slice(0, 3).map((t) => (typeof t === "string" ? t : t.trouble || t.title || "")).filter(Boolean).join("; ")}`;
+        }
+      } else if (key === "market_bloat") {
+        summary = payload.headline_takeaway || summary;
+        auditor = payload.functional_overlap_vs_lookalikes || "";
+      } else if (key === "who_needs_it") {
+        summary = payload.primary_buyer || summary;
+        auditor = payload.adoption_friction || "";
+      }
+      return {
+        gap_id: `manual_sec_${key}`,
+        category: "verdict_section",
+        category_label: "Evidence Deep Dive",
+        severity: "medium",
+        criterion_key: key,
+        title: gapContext.title || gapContext.chip_label || key,
+        status_badge: "Section Finding",
+        chip_label: gapContext.chip_label || key,
+        issue_summary: summary || "No section summary recorded yet. Run the Viability Investigation or ask R&D directly.",
+        auditor_note: auditor,
+        suggested_prompt: gapContext.suggested_prompt || `Help engineer solutions for ${gapContext.title || key}: What concrete materials, geometry, DFM, or buyer-wedge refinements should we lock into the Live Spec?`,
+        problem_statement: gapContext.problem_statement || summary,
+        context_snippet: summary,
+      };
+    }
+
+    return {
+      gap_id: gapContext.gap_id || `manual_${key || "focus"}`,
+      category: gapContext.category || "custom",
+      category_label: "Verdict Finding",
+      severity: gapContext.severity || "medium",
+      criterion_key: key,
+      title: gapContext.title || gapContext.chip_label || "Selected Verdict Issue",
+      status_badge: gapContext.status_badge || "Selected Issue",
+      chip_label: gapContext.chip_label || "Selected Issue",
+      issue_summary: gapContext.issue_summary || gapContext.context_snippet || gapContext.problem_statement || "",
+      auditor_note: gapContext.auditor_note || "",
+      suggested_prompt: gapContext.suggested_prompt || gapContext.problem_statement || "",
+      problem_statement: gapContext.problem_statement || "",
+      context_snippet: gapContext.context_snippet || "",
+    };
+  }
+
+  async function openRDDrawer(gapContext = null) {
+    if (!state.activeInventionId) return;
+    state.rdDrawerOpen = true;
+    if (gapContext) {
+      state.rdInspectedGap = resolveRichGapForContext(gapContext);
+    }
+    const drawerEl = $("rd-workshop-drawer");
+    const backdropEl = $("rd-drawer-backdrop");
+    if (drawerEl) drawerEl.classList.remove("hidden");
+    if (backdropEl) backdropEl.classList.remove("hidden");
+
+    renderRDDrawer();
+    await Promise.all([
+      fetchRDTriage(state.activeInventionId),
+      fetchRDMessages(state.activeInventionId),
+    ]);
+    if (gapContext) {
+      state.rdInspectedGap = resolveRichGapForContext(gapContext);
+    }
+    renderRDDrawer();
+
+    if (!gapContext) {
+      setTimeout(() => {
+        const inp = $("rd-chat-input");
+        if (inp) inp.focus();
+      }, 40);
+    }
+  }
+
+  function closeRDDrawer() {
+    state.rdDrawerOpen = false;
+    state.rdInspectedGap = null;
+    const drawerEl = $("rd-workshop-drawer");
+    const backdropEl = $("rd-drawer-backdrop");
+    const inspectorEl = $("rd-gap-inspector");
+    if (drawerEl) drawerEl.classList.add("hidden");
+    if (backdropEl) backdropEl.classList.add("hidden");
+    if (inspectorEl) inspectorEl.classList.add("hidden");
+  }
+
+  function renderRDGapInspector() {
+    const inspectorEl = $("rd-gap-inspector");
+    if (!inspectorEl) return;
+
+    if (!state.rdDrawerOpen || !state.rdInspectedGap) {
+      inspectorEl.classList.add("hidden");
+      inspectorEl.innerHTML = "";
+      return;
+    }
+
+    const gap = state.rdInspectedGap;
+    const catLabel = gap.category_label || "Verdict Gap";
+    const sev = ["high", "medium", "low"].includes(gap.severity) ? gap.severity : "medium";
+    const statusBadge = gap.status_badge || "";
+    const title = gap.title || gap.chip_label || "Selected Verdict Issue";
+    const issueSummary = gap.issue_summary || gap.context_snippet || gap.problem_statement || "No additional details recorded.";
+    const auditorNote = gap.auditor_note || "";
+    const suggestedPrompt = gap.suggested_prompt || gap.problem_statement || "";
+    const auditorHeading =
+      gap.category === "patent_avoidance"
+        ? "Prior Art Distinction Status"
+        : gap.category === "verdict_section"
+        ? "Key Friction / Overlap Detail"
+        : "Skeptical Challenge · Pass 2 Note";
+
+    inspectorEl.classList.remove("hidden");
+    inspectorEl.innerHTML = `
+      <div class="rd-inspector-head">
+        <div>
+          <div class="rd-inspector-meta-row">
+            <span class="rd-inspector-cat-pill">${escapeHtml(catLabel)}</span>
+            ${statusBadge ? `<span class="rd-inspector-badge sev-${escapeHtml(sev)}">${escapeHtml(statusBadge)}</span>` : ""}
+          </div>
+          <h4 class="rd-inspector-title">${escapeHtml(title)}</h4>
+        </div>
+        <button type="button" class="btn-ghost" data-rd-close-inspector aria-label="Close issue preview" title="Close issue preview">✕</button>
+      </div>
+
+      <div class="rd-inspector-body">
+        <div>
+          <span class="rd-inspector-section-label">What the Verdict Flagged</span>
+          <p class="rd-inspector-prose">${escapeHtml(issueSummary)}</p>
+        </div>
+
+        ${
+          auditorNote
+            ? `
+              <div class="rd-inspector-callout">
+                <span class="rd-inspector-section-label" style="color:#8c3210;">${escapeHtml(auditorHeading)}</span>
+                <p>${escapeHtml(auditorNote)}</p>
+              </div>
+            `
+            : ""
+        }
+
+        ${
+          suggestedPrompt
+            ? `
+              <div class="rd-inspector-prompt-box">
+                <span class="rd-inspector-section-label">R&amp;D Direction (if sent to chat)</span>
+                <p>${escapeHtml(suggestedPrompt)}</p>
+              </div>
+            `
+            : ""
+        }
+      </div>
+
+      <div class="rd-inspector-foot">
+        <button type="button" class="btn btn-ghost btn-sm" data-rd-close-inspector>Not Now</button>
+        <div class="rd-inspector-foot-right">
+          <button type="button" class="btn btn-secondary btn-sm" data-rd-load-gap-prompt title="Copy into the chat box so you can edit or add notes before sending">✎ Edit in Prompt</button>
+          <button type="button" class="btn btn-primary btn-sm" data-rd-send-gap-chat ${state.rdChatSending ? "disabled" : ""}>${
+            state.rdChatSending ? "Analyzing…" : "⚡ Send to R&D Chat →"
+          }</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderRDDrawer() {
+    const drawerEl = $("rd-workshop-drawer");
+    if (!drawerEl || !state.activeDetail) return;
+
+    renderRDGapInspector();
+
+    const inv = state.activeDetail.invention || {};
+    const scopeEl = $("rd-scope-bar");
+    if (scopeEl) {
+      scopeEl.innerHTML = `
+        <span><strong>${escapeHtml(inv.name || "Invention")}</strong> · Spec v${escapeHtml(String(inv.spec_version || 1))}</span>
+        <span class="badge badge-confirmed">🔍 web_search + recall</span>
+      `;
+    }
+
+    // Triage panel
+    const triageChipsEl = $("rd-triage-chips");
+    const triageCountEl = $("rd-triage-count");
+    const gaps = (state.rdTriage && state.rdTriage.gaps) || [];
+    if (triageCountEl) {
+      triageCountEl.textContent = `${gaps.length} Actionable Gap${gaps.length === 1 ? "" : "s"}`;
+    }
+    if (triageChipsEl) {
+      if (gaps.length === 0) {
+        triageChipsEl.innerHTML = `<span style="font-size:11.5px;color:var(--ink-secondary);">Scan ready · Click any criterion or ask below.</span>`;
+      } else {
+        triageChipsEl.innerHTML = gaps
+          .map((g) => {
+            const isInspected = state.rdInspectedGap && state.rdInspectedGap.gap_id === g.gap_id;
+            const isActive = state.rdActiveGapFocus && state.rdActiveGapFocus.gap_id === g.gap_id;
+            return `
+              <button type="button" class="rd-triage-chip ${isInspected ? "inspected" : ""} ${isActive ? "active" : ""}" data-rd-chip-id="${escapeHtml(g.gap_id)}" title="Click to inspect this issue in the side panel">
+                ${escapeHtml(g.chip_label)}
+              </button>
+            `;
+          })
+          .join("");
+      }
+    }
+
+    // Focus banner
+    const focusBanner = $("rd-focus-banner");
+    const focusLabel = $("rd-focus-label");
+    if (focusBanner && focusLabel) {
+      if (state.rdActiveGapFocus) {
+        focusBanner.classList.remove("hidden");
+        focusLabel.textContent = state.rdActiveGapFocus.chip_label || state.rdActiveGapFocus.title || "Active Problem Focus";
+      } else {
+        focusBanner.classList.add("hidden");
+      }
+    }
+
+    // In-Drawer Spec Confirmation Toast
+    const toastBanner = $("rd-toast-banner");
+    const toastBody = $("rd-toast-body");
+    if (toastBanner && toastBody) {
+      if (state.rdToast) {
+        toastBanner.classList.remove("hidden");
+        const jumpBtn = state.rdToast.specEntryId
+          ? `<button type="button" class="btn btn-primary btn-sm" data-rd-jump-spec="${escapeHtml(state.rdToast.specEntryId)}" data-rd-jump-block="${escapeHtml(state.rdToast.block || "")}">View in Live Spec →</button>`
+          : "";
+        toastBody.innerHTML = `
+          <span><strong>✓ Added to Live Spec:</strong> ${escapeHtml(state.rdToast.message)}</span>
+          ${jumpBtn}
+        `;
+      } else {
+        toastBanner.classList.add("hidden");
+      }
+    }
+
+    // Thread
+    const threadEl = $("rd-chat-thread");
+    if (threadEl) {
+      const prevScrollTop = threadEl.scrollTop;
+      const wasNearBottom =
+        threadEl.scrollHeight - threadEl.scrollTop - threadEl.clientHeight < 80;
+      const msgs = state.rdMessages || [];
+      const rendered = [];
+
+      if (msgs.length === 0 && !state.rdChatSending) {
+        rendered.push(`
+          <div style="padding:18px 14px;color:var(--ink-secondary);font-size:13px;line-height:1.5;">
+            <strong style="color:var(--ink);display:block;margin-bottom:6px;">🛠️ Senior R&D Mechanical &amp; DFM Partner</strong>
+            Brain 3 works through materials, geometry tolerances, tooling quotes, and patent design-arounds. Click a <strong>Verdict Gap Chip</strong> above to view the issue in the side panel and decide if you want to send it to chat, or ask any technical question below.
+          </div>
+        `);
+      }
+
+      for (const m of msgs) {
+        if (m.role === "inventor") {
+          rendered.push(`
+            <div class="chat-msg inventor">
+              <span class="chat-msg-meta">You · R&amp;D Studio</span>
+              <div class="chat-bubble">${escapeHtml(m.content)}</div>
+            </div>
+          `);
+        } else if (m.role === "recall") {
+          rendered.push(`
+            <div class="recall-pause-box">
+              <div class="recall-pause-head">
+                <span class="rec-dot"></span>
+                <strong>Memory Recall Pause</strong>
+              </div>
+              <p class="recall-pause-summary">${escapeHtml(m.content)}</p>
+            </div>
+          `);
+        } else {
+          const meta = m.metadata || {};
+          const webSearches = Number(meta.web_search_calls || 0);
+          const webSearchBadge = webSearches > 0
+            ? `<span class="badge badge-confirmed" style="margin-bottom:6px;display:inline-block;">🔍 ${webSearches} Web Search${webSearches === 1 ? "" : "es"} Grounded</span>`
+            : "";
+
+          const conceptLock = meta.concept_lock || {};
+          let lockHtml = "";
+          if (conceptLock.governing_distinction || conceptLock.neighbor_resisted) {
+            lockHtml = `
+              <div class="concept-lock-badge" style="margin-bottom:8px;">
+                ${conceptLock.governing_distinction ? `<div><strong>Governing Distinction:</strong> ${escapeHtml(conceptLock.governing_distinction)}</div>` : ""}
+                ${conceptLock.neighbor_resisted ? `<div><strong>Neighbor Resisted:</strong> ${escapeHtml(conceptLock.neighbor_resisted)}</div>` : ""}
+              </div>
+            `;
+          }
+
+          const opts = Array.isArray(m.options) ? m.options : [];
+          const optRes = meta.option_resolution || null;
+          let optionsHtml = "";
+
+          if (optRes && optRes.status === "adopted") {
+            const existsInSpec = optRes.live_entry_exists !== false;
+            const blockTitle = specBlockLabel(optRes.block || "key_constraints");
+            const verBadge = optRes.spec_version ? ` · Spec v${escapeHtml(String(optRes.spec_version))}` : "";
+            optionsHtml = `
+              <div class="rd-option-resolved-card ${existsInSpec ? "" : "removed"}">
+                <div class="rd-option-resolved-top">
+                  <span class="badge ${existsInSpec ? "badge-confirmed" : "badge-prelim"}">
+                    ${existsInSpec ? `✓ Added to Live Spec · ${escapeHtml(blockTitle)}${verBadge}` : "Removed from Live Spec"}
+                  </span>
+                  ${
+                    existsInSpec && optRes.spec_entry_id
+                      ? `<button type="button" class="btn btn-secondary btn-sm" data-rd-jump-spec="${escapeHtml(optRes.spec_entry_id)}" data-rd-jump-block="${escapeHtml(optRes.block || "")}">View Note in Spec →</button>`
+                      : ""
+                  }
+                </div>
+                <div class="rd-option-resolved-title">Selected: ${escapeHtml(optRes.title || "Engineering Option")}</div>
+                <p class="rd-option-resolved-text">${escapeHtml(optRes.text || "")}</p>
+              </div>
+            `;
+          } else if (optRes && optRes.status === "dismissed") {
+            optionsHtml = `<div class="rd-option-dismissed-note">Proposed options dismissed.</div>`;
+          } else if (opts.length > 0) {
+            optionsHtml = `
+              <div class="rd-options-container">
+                <div class="rd-options-head-row">
+                  <span style="font-size:11px;font-weight:800;letter-spacing:0.04em;color:var(--ink-secondary);">SELECT AN ENGINEERING OPTION TO LOCK INTO SPEC:</span>
+                  <button type="button" class="rd-dismiss-opts-btn" data-rd-dismiss-msg="${escapeHtml(m.id)}" title="Dismiss all options on this turn">✕ Dismiss options</button>
+                </div>
+                ${opts.map((opt) => {
+                  const editKey = `${m.id}:${opt.option_id}`;
+                  const isEditing = state.rdEditingOptionId === editKey || state.rdEditingOptionId === opt.option_id;
+                  const isAdopting = state.rdAdoptingOptionId === editKey;
+                  const optBlock = opt.target_spec_block || "key_constraints";
+                  const formHtml = isEditing
+                    ? `
+                      <form class="rd-edit-adopt-form" data-rd-save-edit="${escapeHtml(opt.option_id)}" data-rd-msg-id="${escapeHtml(m.id)}">
+                        <div style="margin-bottom:8px;">
+                          <label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;color:var(--ink);">Live Spec Note Text (Customize):</label>
+                          <textarea name="proposal_text" rows="3" required style="width:100%;font-size:12px;padding:6px;border:1px solid var(--border-strong);border-radius:5px;box-sizing:border-box;">${escapeHtml(opt.proposal_text || opt.summary || "")}</textarea>
+                        </div>
+                        <div style="margin-bottom:8px;">
+                          <label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;color:var(--ink);">Engineering Rationale / Why:</label>
+                          <input type="text" name="proposal_reason" value="${escapeHtml(opt.proposal_reason || "")}" style="width:100%;font-size:12px;padding:5px 8px;border:1px solid var(--border-strong);border-radius:5px;box-sizing:border-box;" placeholder="Causal engineering rationale…">
+                        </div>
+                        <div style="margin-bottom:10px;">
+                          <label style="font-size:11px;font-weight:700;display:block;margin-bottom:3px;color:var(--ink);">Target Live Spec Block:</label>
+                          <select name="target_block" style="font-size:12px;padding:4px 8px;border:1px solid var(--border-strong);border-radius:5px;">
+                            <option value="concept_mechanism" ${optBlock === "concept_mechanism" ? "selected" : ""}>1. Concept &amp; Mechanism</option>
+                            <option value="how_it_differs" ${optBlock === "how_it_differs" ? "selected" : ""}>2. How It Differs / Not This</option>
+                            <option value="key_constraints" ${optBlock === "key_constraints" ? "selected" : ""}>3. Key Constraints &amp; Guardrails</option>
+                            <option value="rejected_paths" ${optBlock === "rejected_paths" ? "selected" : ""}>4. Rejected Paths &amp; Assumptions</option>
+                          </select>
+                        </div>
+                        <div style="display:flex;justify-content:flex-end;gap:6px;">
+                          <button type="button" class="btn btn-secondary btn-sm" data-rd-cancel-edit>Cancel</button>
+                          <button type="submit" class="btn btn-primary btn-sm" ${isAdopting ? "disabled" : ""}>${isAdopting ? "Saving…" : "✓ Confirm & Add to Live Spec"}</button>
+                        </div>
+                      </form>
+                    `
+                    : `
+                      <div class="rd-option-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" data-rd-start-edit="${escapeHtml(editKey)}" ${state.rdAdoptingOptionId ? "disabled" : ""}>✎ Edit &amp; Adopt</button>
+                        <button type="button" class="btn btn-primary btn-sm rd-adopt-btn" data-rd-adopt-opt="${escapeHtml(opt.option_id)}" data-rd-msg-id="${escapeHtml(m.id)}" ${state.rdAdoptingOptionId ? "disabled" : ""}>${isAdopting ? "Adding…" : "⚡ Adopt to Live Spec"}</button>
+                      </div>
+                    `;
+
+                  return `
+                    <div class="rd-option-card" data-rd-option-id="${escapeHtml(opt.option_id)}">
+                      <div class="rd-option-head">
+                        <strong class="rd-option-title">${escapeHtml(opt.title)}</strong>
+                        <span class="badge badge-proposed">${escapeHtml(specBlockLabel(optBlock))}</span>
+                      </div>
+                      <p class="rd-option-summary">${escapeHtml(opt.summary)}</p>
+                      <div class="rd-option-grid">
+                        <div class="rd-grid-row"><span class="rd-grid-label">Materials:</span><span class="rd-grid-val">${escapeHtml(opt.materials || "—")}</span></div>
+                        <div class="rd-grid-row"><span class="rd-grid-label">Dimensions:</span><span class="rd-grid-val">${escapeHtml(opt.dimensions || "—")}</span></div>
+                        <div class="rd-grid-row"><span class="rd-grid-label">DFM &amp; Tooling:</span><span class="rd-grid-val">${escapeHtml(opt.dfm_process || "—")}</span></div>
+                        <div class="rd-grid-row"><span class="rd-grid-label">Unit Economics:</span><span class="rd-grid-val">${escapeHtml(opt.unit_cost_estimate || "—")}</span></div>
+                        ${opt.market_wedge && opt.market_wedge !== "N/A" ? `<div class="rd-grid-row"><span class="rd-grid-label">Market Wedge:</span><span class="rd-grid-val">${escapeHtml(opt.market_wedge)}</span></div>` : ""}
+                        ${opt.patent_avoidance && opt.patent_avoidance !== "N/A" ? `<div class="rd-grid-row"><span class="rd-grid-label">Avoidance:</span><span class="rd-grid-val">${escapeHtml(opt.patent_avoidance)}</span></div>` : ""}
+                      </div>
+                      ${formHtml}
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `;
+          }
+
+          rendered.push(`
+            <div class="chat-msg ember">
+              <span class="chat-msg-meta">Brain 3 · R&amp;D Co-Engineer</span>
+              <div class="chat-bubble">
+                ${webSearchBadge}
+                ${lockHtml}
+                <div style="line-height:1.52;">${escapeHtml(m.content)}</div>
+                ${optionsHtml}
+              </div>
+            </div>
+          `);
+        }
+      }
+
+      if (state.rdChatSending) {
+        rendered.push(`
+          <div class="chat-msg inventor">
+            <span class="chat-msg-meta">You · R&amp;D Studio</span>
+            <div class="chat-bubble">${escapeHtml(state.rdPendingMessage)}</div>
+          </div>
+          <div class="chat-msg ember">
+            <span class="chat-msg-meta">Brain 3 · R&amp;D Co-Engineer</span>
+            <div class="chat-bubble" style="display:flex;align-items:center;gap:8px;color:var(--ink-secondary);">
+              <span class="rec-dot runner-dot"></span>
+              <span>Consulting DFM physics, web standards &amp; memory…</span>
+            </div>
+          </div>
+        `);
+      }
+
+      threadEl.innerHTML = rendered.join("");
+      if (state.rdChatSending || wasNearBottom || prevScrollTop === 0) {
+        threadEl.scrollTop = threadEl.scrollHeight;
+      } else {
+        threadEl.scrollTop = prevScrollTop;
+      }
+    }
+
+    // Send button status
+    const sendBtn = $("rd-chat-send-btn");
+    if (sendBtn) {
+      sendBtn.disabled = state.rdChatSending;
+      sendBtn.textContent = state.rdChatSending ? "Analyzing…" : "Ask Co-Engineer →";
+    }
+  }
+
+  async function sendRDChatTurn(rawText) {
+    const msg = (rawText || "").trim();
+    if (!msg || state.rdChatSending || !state.activeInventionId) return;
+    clearError();
+    state.rdChatSending = true;
+    state.rdPendingMessage = msg;
+    const inputEl = $("rd-chat-input");
+    if (inputEl) inputEl.value = "";
+    renderRDDrawer();
+
+    try {
+      const res = await apiFetch(`/api/inventions/${encodeURIComponent(state.activeInventionId)}/rd/chat`, {
+        method: "POST",
+        body: JSON.stringify({
+          message: msg,
+          gap_context: state.rdActiveGapFocus,
+          reasoning_effort: "medium",
+        }),
+      });
+      state.rdMessages = res.rd_messages || [];
+      state.usage = res.usage || state.usage;
+      state.rdActiveGapFocus = null; // Clear active focus after successful turn
+      await fetchRDTriage(state.activeInventionId);
+    } catch (err) {
+      showError(err.message);
+      if (inputEl && !inputEl.value) inputEl.value = msg;
+    } finally {
+      state.rdChatSending = false;
+      state.rdPendingMessage = "";
+      renderRDDrawer();
+    }
+  }
+
+  function specBlockLabel(blockKey) {
+    const found = SPEC_BLOCK_META.find((b) => b.key === blockKey);
+    return found ? found.title : blockKey || "3. Key Constraints & Guardrails";
+  }
+
+  async function adoptRDOption(optionId, msgId, customText = null, customReason = null, targetBlock = null) {
+    if (!state.activeInventionId || !optionId || state.rdAdoptingOptionId) return;
+    clearError();
+    state.rdAdoptingOptionId = `${msgId || ""}:${optionId}`;
+    renderRDDrawer();
+    try {
+      const payload = {
+        option_id: optionId,
+        message_id: msgId,
+      };
+      if (customText) payload.custom_text = customText;
+      if (customReason) payload.custom_reason = customReason;
+      if (targetBlock) payload.target_block = targetBlock;
+
+      const res = await apiFetch(`/api/inventions/${encodeURIComponent(state.activeInventionId)}/rd/adopt`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      state.activeDetail = res.invention || state.activeDetail;
+      if (Array.isArray(res.rd_messages)) {
+        state.rdMessages = res.rd_messages;
+      }
+      if (res.rd_triage) {
+        state.rdTriage = res.rd_triage;
+      }
+      state.rdEditingOptionId = null;
+
+      const entry = res.spec_entry || {};
+      const blockName = specBlockLabel(entry.block || targetBlock || "key_constraints");
+      const verNum = entry.spec_version || (state.activeDetail && state.activeDetail.invention && state.activeDetail.invention.spec_version);
+      state.rdToast = {
+        message: `${blockName}${verNum ? ` · Spec v${verNum}` : ""}`,
+        specEntryId: entry.id || null,
+        block: entry.block || targetBlock || "key_constraints",
+      };
+      if (entry.id) {
+        state.highlightedSpecEntryId = entry.id;
+      }
+
+      await refreshBootstrap();
+      renderAll();
+    } catch (err) {
+      showError(err.message);
+    } finally {
+      state.rdAdoptingOptionId = null;
+      renderRDDrawer();
+    }
+  }
+
+  async function dismissRDMessageOptions(msgId) {
+    if (!state.activeInventionId || !msgId) return;
+    clearError();
+    try {
+      const res = await apiFetch(
+        `/api/inventions/${encodeURIComponent(state.activeInventionId)}/rd/messages/${encodeURIComponent(msgId)}/dismiss-options`,
+        { method: "POST" }
+      );
+      if (Array.isArray(res.rd_messages)) {
+        state.rdMessages = res.rd_messages;
+      }
+      state.rdEditingOptionId = null;
+      renderRDDrawer();
+    } catch (err) {
+      showError(err.message);
+    }
+  }
+
+  function jumpToSpecEntry(specEntryId, blockKey) {
+    if (!state.activeInventionId) return;
+    closeRDDrawer();
+    state.subview = "define";
+    if (state.defineMode === "studio") {
+      state.defineMode = "split";
+    }
+    state.specFilter = "all";
+    state.highlightedSpecEntryId = specEntryId || null;
+    navigateHash(`#/inventions/${state.activeInventionId}/define`);
+    renderAll();
+
+    if (specEntryId) {
+      setTimeout(() => {
+        const el = $(`spec-entry-card-${specEntryId}`);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 60);
+    }
+  }
+
+  async function clearRDChat() {
+    if (!state.activeInventionId) return;
+    clearError();
+    try {
+      await apiFetch(`/api/inventions/${encodeURIComponent(state.activeInventionId)}/rd/messages`, {
+        method: "DELETE",
+      });
+      state.rdMessages = [];
+      state.rdInspectedGap = null;
+      state.rdActiveGapFocus = null;
+      state.rdToast = null;
+      renderRDDrawer();
+    } catch (err) {
+      showError(err.message);
+    }
   }
 
   function renderSettingsScreen() {
@@ -4568,6 +5278,129 @@
         await sendPortfolioChatMessage(promptText);
         return;
       }
+
+      // Phase 6: R&D Contextual Triggers & Option Actions
+      const rdTriggerBtn = e.target.closest("[data-rd-trigger]");
+      if (rdTriggerBtn) {
+        const triggerKind = rdTriggerBtn.getAttribute("data-rd-trigger");
+        const key = rdTriggerBtn.getAttribute("data-rd-key") || "";
+        const label = rdTriggerBtn.getAttribute("data-rd-label") || key;
+        const score = rdTriggerBtn.getAttribute("data-rd-score") || "";
+        const snippet = rdTriggerBtn.getAttribute("data-rd-snippet") || "";
+        const gapContext = {
+          category: triggerKind,
+          criterion_key: key,
+          title: label,
+          status_badge: score ? `${score}/10` : "",
+          chip_label: `🛠️ ${label}${score ? ` (${score}/10)` : ""}`,
+          suggested_prompt: `Help resolve weaknesses on '${label}'${score ? ` (scored ${score}/10)` : ""}: What concrete engineering, DFM, or market-wedge specifications should we lock into the Live Spec?`,
+          problem_statement: `Address and resolve weaknesses on ${label}${score ? ` (score: ${score}/10)` : ""}: ${snippet}`,
+          context_snippet: snippet,
+        };
+        await openRDDrawer(gapContext);
+        return;
+      }
+
+      const rdChip = e.target.closest("[data-rd-chip-id]");
+      if (rdChip) {
+        const chipId = rdChip.getAttribute("data-rd-chip-id");
+        const gaps = (state.rdTriage && state.rdTriage.gaps) || [];
+        const gap = gaps.find((g) => g.gap_id === chipId);
+        if (gap) {
+          if (state.rdInspectedGap && state.rdInspectedGap.gap_id === gap.gap_id) {
+            state.rdInspectedGap = null;
+          } else {
+            state.rdInspectedGap = gap;
+          }
+          renderRDDrawer();
+        }
+        return;
+      }
+
+      const closeInspectorBtn = e.target.closest("[data-rd-close-inspector]");
+      if (closeInspectorBtn) {
+        state.rdInspectedGap = null;
+        renderRDDrawer();
+        return;
+      }
+
+      const loadGapPromptBtn = e.target.closest("[data-rd-load-gap-prompt]");
+      if (loadGapPromptBtn) {
+        const gap = state.rdInspectedGap;
+        if (gap) {
+          state.rdActiveGapFocus = gap;
+          state.rdInspectedGap = null;
+          const inp = $("rd-chat-input");
+          if (inp) {
+            inp.value = gap.suggested_prompt || gap.problem_statement || "";
+            inp.focus();
+          }
+          renderRDDrawer();
+        }
+        return;
+      }
+
+      const sendGapChatBtn = e.target.closest("[data-rd-send-gap-chat]");
+      if (sendGapChatBtn) {
+        const gap = state.rdInspectedGap;
+        if (gap && !state.rdChatSending) {
+          state.rdActiveGapFocus = gap;
+          state.rdInspectedGap = null;
+          const promptText = gap.suggested_prompt || gap.problem_statement || "";
+          await sendRDChatTurn(promptText);
+        }
+        return;
+      }
+
+      const adoptBtn = e.target.closest("[data-rd-adopt-opt]");
+      if (adoptBtn) {
+        const optId = adoptBtn.getAttribute("data-rd-adopt-opt");
+        const msgId = adoptBtn.getAttribute("data-rd-msg-id");
+        await adoptRDOption(optId, msgId);
+        return;
+      }
+
+      const startEditBtn = e.target.closest("[data-rd-start-edit]");
+      if (startEditBtn) {
+        state.rdEditingOptionId = startEditBtn.getAttribute("data-rd-start-edit");
+        renderRDDrawer();
+        return;
+      }
+
+      const cancelEditBtn = e.target.closest("[data-rd-cancel-edit]");
+      if (cancelEditBtn) {
+        state.rdEditingOptionId = null;
+        renderRDDrawer();
+        return;
+      }
+
+      const dismissOptsBtn = e.target.closest("[data-rd-dismiss-msg]");
+      if (dismissOptsBtn) {
+        const msgId = dismissOptsBtn.getAttribute("data-rd-dismiss-msg");
+        await dismissRDMessageOptions(msgId);
+        return;
+      }
+
+      const jumpSpecBtn = e.target.closest("[data-rd-jump-spec]");
+      if (jumpSpecBtn) {
+        const specId = jumpSpecBtn.getAttribute("data-rd-jump-spec");
+        const blockKey = jumpSpecBtn.getAttribute("data-rd-jump-block") || "";
+        jumpToSpecEntry(specId, blockKey);
+        return;
+      }
+    });
+
+    document.body.addEventListener("submit", async (e) => {
+      const editForm = e.target.closest("[data-rd-save-edit]");
+      if (editForm) {
+        e.preventDefault();
+        const optId = editForm.getAttribute("data-rd-save-edit");
+        const msgId = editForm.getAttribute("data-rd-msg-id");
+        const customText = editForm.querySelector("[name='proposal_text']")?.value || "";
+        const customReason = editForm.querySelector("[name='proposal_reason']")?.value || "";
+        const targetBlock = editForm.querySelector("[name='target_block']")?.value || "key_constraints";
+        await adoptRDOption(optId, msgId, customText, customReason, targetBlock);
+      }
     });
 
     document.body.addEventListener("change", (e) => {
@@ -4666,6 +5499,92 @@
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           await sendPortfolioChatMessage(pChatInput.value);
+        }
+      });
+    }
+
+    // Phase 6: R&D Workshop Drawer Listeners
+    const openRDBtnEl = $("open-rd-drawer-btn");
+    if (openRDBtnEl) {
+      openRDBtnEl.addEventListener("click", () => {
+        openRDDrawer();
+      });
+    }
+
+    const closeRDBtnEl = $("close-rd-drawer-btn");
+    if (closeRDBtnEl) {
+      closeRDBtnEl.addEventListener("click", () => {
+        closeRDDrawer();
+      });
+    }
+
+    const rdBackdropEl = $("rd-drawer-backdrop");
+    if (rdBackdropEl) {
+      rdBackdropEl.addEventListener("click", () => {
+        closeRDDrawer();
+      });
+    }
+
+    const clearRDBtnEl = $("clear-rd-chat-btn");
+    if (clearRDBtnEl) {
+      clearRDBtnEl.addEventListener("click", async () => {
+        await clearRDChat();
+      });
+    }
+
+    const reopenFocusBtnEl = $("rd-reopen-focus-btn");
+    if (reopenFocusBtnEl) {
+      reopenFocusBtnEl.addEventListener("click", () => {
+        if (state.rdActiveGapFocus) {
+          state.rdInspectedGap = state.rdActiveGapFocus;
+          renderRDDrawer();
+        }
+      });
+    }
+
+    const clearFocusBtnEl = $("rd-clear-focus-btn");
+    if (clearFocusBtnEl) {
+      clearFocusBtnEl.addEventListener("click", () => {
+        state.rdActiveGapFocus = null;
+        renderRDDrawer();
+      });
+    }
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (state.rdInspectedGap) {
+          state.rdInspectedGap = null;
+          renderRDDrawer();
+        } else if (state.rdDrawerOpen) {
+          closeRDDrawer();
+        }
+      }
+    });
+
+    const dismissToastBtnEl = $("rd-dismiss-toast-btn");
+    if (dismissToastBtnEl) {
+      dismissToastBtnEl.addEventListener("click", () => {
+        state.rdToast = null;
+        renderRDDrawer();
+      });
+    }
+
+    const rdChatForm = $("rd-chat-form");
+    if (rdChatForm) {
+      rdChatForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const inp = $("rd-chat-input");
+        if (!inp) return;
+        await sendRDChatTurn(inp.value);
+      });
+    }
+
+    const rdChatInput = $("rd-chat-input");
+    if (rdChatInput) {
+      rdChatInput.addEventListener("keydown", async (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          await sendRDChatTurn(rdChatInput.value);
         }
       });
     }

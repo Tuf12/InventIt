@@ -17,9 +17,13 @@ Each criterion is 0 to 10. The weight is the most that criterion can contribute 
 | Market potential | 15 | Whether real people actively need this and spend money solving the pain, from Who Needs It & Demand Reality. Review counts are a signal, not a census. |
 | Economic viability | 10 | Whether unit cost, selling price, and paths to market line up, from competitor pricing, build difficulty, and realistic market paths. |
 | Practical advantage | 10 | Whether it is meaningfully better, cheaper, easier, safer, or faster than what people already use today, from Real Need vs. Market Bloat. |
-| Development readiness | 10 | How clearly the mechanism and constraints are locked in to start a prototype, from the Confirmed Spec and the walkthrough video. |
+| Spec & engineering clarity | 10 | How clearly the mechanism, materials, key dimensions, DFM path, and target wedge are locked in *on paper* to start a prototype, from the Confirmed Spec (including R&D Co-Engineer specs) and walkthrough video—never requiring an already-built physical prototype. |
 
 The weights sum to 100. They can be tuned later. Patentability is its own criterion because a close patent is a different fact from a similar product on a shelf.
+
+### Idea-stage calibration contract
+
+InventIt evaluates **early-stage invention ideas** to answer whether the concept is inherently worth bringing to market if executed. Neither Pass 1 nor the Skeptical Challenge Pass may dock scores because the inventor lacks signed buyers/pilots, formal vendor RFQ quotes, or completed physical lab/wear tests. Instead, the score grades **intrinsic pain, competitive differentiation, patent separation across the checked Google Patents sample, physics/DFM plausibility, BOM-vs-retail unit economics on paper, and spec clarity**—so locking concrete engineering and beachhead-wedge specs via the R&D Co-Engineer directly earns higher scores while genuine product/market bloat still scores low.
 
 ## How the total is calculated
 
@@ -58,7 +62,7 @@ The number is one of four outputs.
 
 ## How a score gets made
 
-1. **Preliminary spec check (optional early check).** Ember can score what the Confirmed Spec and walkthrough video alone support (`Problem / need`, `Development readiness`), leaving external-evidence criteria unscored (`Preliminary`).
+1. **Preliminary spec check (optional early check).** Ember can score what the Confirmed Spec and walkthrough video alone support (`Problem / need`, `Spec & engineering clarity`), leaving external-evidence criteria unscored (`Preliminary`).
 2. **Full Viability Investigation.** After Patent Closeness (Google Patents), Real Need vs. Market Bloat, Ease of Bringing to Market & Likely Troubles, and Who Actually Needs It have run, Ember scores every supported criterion citing those findings. A cheap existing product that already solves the pain lowers differentiation and practical advantage even if feasibility is high.
 3. **Challenge pass.** A second `muse-ember-1.0` pass critiques Pass 1's scores—specifically checking for optimism bias, overlooked engineering/market troubles, and neighbor-product substitution using active `drift_correction` and `rejection` records plus Pass 1's `unverified_assumptions` ([invention-memory.md](invention-memory.md)). The contest build never calls another model to grade Ember.
 4. **Verdict calculation.** Python calculates the normalized Potential Score and Evidence Confidence from the challenged criterion numbers, and displays them at the top of **`Viability Verdict`** alongside a candid written takeaway: **Worth pursuing / Proceed with caution / Needs a rethink**, Strongest Attribute, Biggest Risk/Trouble, Critical Unknown, and Next Action.

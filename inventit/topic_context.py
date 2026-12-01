@@ -23,7 +23,15 @@ CRITERION_KEYWORDS: dict[str, tuple[str, ...]] = {
     "market_potential": ("market potential", "market_potential", "market size", "commercial potential"),
     "economic_viability": ("economic viability", "economic_viability", "unit economics", "margins", "cost to build"),
     "practical_advantage": ("practical advantage", "practical_advantage", "user benefit", "ergonomics"),
-    "development_readiness": ("development readiness", "development_readiness", "readiness", "time to prototype"),
+    "development_readiness": (
+        "spec & engineering clarity",
+        "spec clarity",
+        "engineering clarity",
+        "development readiness",
+        "development_readiness",
+        "readiness",
+        "time to prototype",
+    ),
 }
 
 

@@ -97,9 +97,53 @@ The app starts empty with no seeded sample invention and no mock mode. Submissio
 **Exit gate**
 - Comparing two scored inventions (e.g., Bluetooth Walkie Talkie vs. Freeze Tag Game) produces an Ember-calibrated rank adjustment with plain-English execution rationales, and Portfolio Chat answers multi-invention strategy queries under 2K tokens per turn.
 
-### Phase 6 — Recording polish & hackathon submission
+### Phase 6 — R&D Co-Engineer Workshop (Brain 3 — Closed-Loop Design & Dial-In)
 
-**Target: December 1–2 (well ahead of 9:00 PM ET / 8:00 PM CT).**
+**Target: December 1–2.**
+
+Phase 6 introduces **Brain 3 (The R&D Co-Engineer)**—an inventive DFM and prototyping partner that collaborates with the inventor to resolve the technical and commercial weaknesses flagged by the Viability Verdict ([rd-co-engineer.md](rd-co-engineer.md)). To ensure reliable execution and incremental verification, Phase 6 is divided into three focused chunks:
+
+#### Chunk 6A: Backend Foundation & Engine (Schema, Prompts, Triage & Chat APIs)
+- **Database schema & migration:** Add `006_rd_engineer.sql` creating the `rd_messages` table (`id`, `invention_id`, `role`, `content`, `options_json`, `metadata_json`, `created_at`) scoped by `invention_id` with indexing, completely separated from Brain 1's `messages` table.
+- **R&D Co-Engineer orchestration engine (`inventit/engineer.py`):**
+  - System prompt for Senior R&D Mechanical Engineer, Materials & DFM Consultant.
+  - JSON schema returning conversational prose plus discrete, comparative engineering `options` (`option_id`, `title`, `description`, `materials`, `dimensions`, `dfm_process`, `unit_cost_estimate`, `patent_avoidance`, `target_spec_block`).
+  - Tool integration: native `web_search` (`search_context_size: "medium"`) for standard dimensions and resin/machining specs + `recall_invention` to respect active constraints and ruled-out paths.
+  - Context window management: 8-turn verbatim tail (4 full turns) + up to 3 hybrid-retrieved older turns via `nomic-embed-text` embeddings, keeping input tokens lean (<1,800 tokens/turn).
+- **Automated Gap Triage Scanner (`inventit/engineer.py`):**
+  - Logic to inspect the latest SQLite assessment and return high-impact gap summaries for criteria $< 7$ or null, `critical_unknown`, `biggest_risk`, and close patents from Step 1.
+- **FastAPI Endpoints (`inventit/app.py`):**
+  - `GET /api/inventions/{id}/rd/triage`: Returns active action chips/gaps for the invention.
+  - `GET /api/inventions/{id}/rd/messages`: Fetches R&D conversation history.
+  - `POST /api/inventions/{id}/rd/chat`: Runs an R&D turn with `web_search` and `recall_invention`.
+  - `POST /api/inventions/{id}/rd/adopt`: Staging endpoint to convert an option directly into a `spec_entries` proposal.
+
+*Exit Gate 6A:* Server boots migration cleanly; calling `/api/inventions/{id}/rd/triage` returns detected gaps for an existing scored invention; running a test turn on `/api/inventions/{id}/rd/chat` returns grounded option cards with token usage logged in SQLite.
+
+#### Chunk 6B: Slide-Out Drawer UI & Interactive Chat
+- **Slide-out drawer shell:** Add slide-out drawer DOM to `index.html` and styles to `styles.css` (mirroring the low-friction Portfolio Advisor pattern), accessible across both `Define & Show` and `Viability Verdict` views.
+- **Header & Gap Triage Bar:** Render the drawer header with invention scope and clickable **Action Chips** (e.g. `[🔴 Solve: Feasibility (Missing Material)]`, `[🟠 Dial In: Airflow Seal]`) populated dynamically from the triage API.
+- **Contextual launch triggers:** Add `[⚡ Dial in with Co-Engineer]` launch buttons directly to Scorecard criteria cards, Decision Pillar boxes, and Deep Dive competitor/patent cards.
+- **Chat thread & composer:** Responsive message thread displaying R&D exchanges, recall pauses, web search grounding badges, and a freeform composer with quick-prompt chips.
+
+*Exit Gate 6B:* Clicking any contextual button or topbar icon slides the drawer open pre-seeded with the target problem; clicking a triage action chip triggers an R&D turn; conversation renders smoothly with live status feedback.
+
+#### Chunk 6C: The "Adopt & Edit" Bridge & Full Loop Verification
+- **Comparative Option Cards UI:** Render structured option cards inside the chat thread displaying materials, standard dimensions, DFM estimates, and patent avoidance notes.
+- **"Adopt & Edit" controls:**
+  - `[⚡ Adopt to Live Spec]` button: One-click stages the option as a pending proposal in `spec_entries`.
+  - `[✎ Edit & Adopt]` button: In-drawer form allowing the inventor to tweak numbers or text (e.g. adjust wall thickness or resin grade) before staging.
+- **Live Spec synchronization:** Staged proposals immediately reflect in the Live Spec panel ("What Ember Understands") with the existing **Accept**, **Reject**, and **Edit** controls. Brain 1 anchors accepted options into hybrid memory.
+- **Full Closed-Loop Verification:**
+  - Run the loop on an invention with low feasibility/material scores (e.g. flooring vent blocker).
+  - Triage highlights missing thermal material $\rightarrow$ Brain 3 proposes high-temp UL 94 V-0 ABS $\rightarrow$ Inventor adopts $\rightarrow$ Spec accepts $\rightarrow$ Re-run Viability Verdict.
+  - Verify that the Challenged Potential Score measurably increases with the newly confirmed engineering facts.
+
+*Exit Gate 6C (PASSED):* End-to-end demonstration completed on the vent blocker (`inv_c6fb0fd88ce9`). Missing material and tooling gaps were triaged, Brain 3 proposed heat-stabilized PP injection molding with concrete dimensions and tolerances, options were adopted and confirmed into Live Spec v31, and Step 5 re-scoring verified that the Potential Score increased from 53.3 to 54.4 with Differentiation and Practical Advantage raised.
+
+### Phase 7 — Recording polish & hackathon submission
+
+**Target: December 2 (well ahead of 9:00 PM ET / 8:00 PM CT).**
 
 - Run end-to-end across at least two real inventions to verify isolation, visual clarity on camera, and total spend well under `$10`.
 - Reconcile local usage ledger against `https://dev.meta.ai/usage`.
@@ -122,5 +166,7 @@ Phase 4: Viability Verdict pipeline (Patents → Bloat vs. Need → Market/Troub
    ↓
 Phase 5: Portfolio Relative Ranking & Cross-Invention Strategy (Dossiers → Cohorts → Macro Chat)
    ↓
-Phase 6: Camera polish, live multi-invention run, usage trace, <=3m contest video
+Phase 6: R&D Co-Engineer Workshop (Brain 3 — Closed-Loop Design & Dial-In)
+   ↓
+Phase 7: Camera polish, live multi-invention run, usage trace, <=3m contest video
 ```

@@ -43,7 +43,7 @@ CRITERIA_SPECS: tuple[tuple[str, str, int], ...] = (
     ("market_potential", "Market potential", 15),
     ("economic_viability", "Economic viability", 10),
     ("practical_advantage", "Practical advantage", 10),
-    ("development_readiness", "Development readiness", 10),
+    ("development_readiness", "Spec & engineering clarity", 10),
 )
 CRITERIA_BY_KEY: dict[str, tuple[str, int]] = {k: (lbl, w) for k, lbl, w in CRITERIA_SPECS}
 
@@ -532,6 +532,128 @@ def add_spec_entry(
     detail = get_invention_detail(conn, invention_id)
     assert detail is not None
     return detail
+
+
+def confirm_rd_spec_entry(
+    conn: sqlite3.Connection,
+    invention_id: str,
+    *,
+    block: str,
+    text: str,
+    reason: str = "",
+    commit: bool = True,
+    settings: Settings | None = None,
+    embed_fn: EmbedFn | None = None,
+) -> dict[str, Any]:
+    """Confirm an inventor-selected R&D Co-Engineer option directly into the Live Spec and Invention Memory."""
+    if block not in SPEC_BLOCKS:
+        raise ValueError(f"Invalid spec block '{block}'.")
+    clean_text = text.strip()
+    if not clean_text:
+        raise ValueError("Spec entry text cannot be empty.")
+
+    inv = conn.execute("SELECT id, spec_version FROM inventions WHERE id = ?", (invention_id,)).fetchone()
+    if not inv:
+        raise KeyError(f"Invention '{invention_id}' not found.")
+
+    clean_reason = reason.strip()
+    norm_target = " ".join(clean_text.lower().split())
+
+    existing_rows = conn.execute(
+        "SELECT * FROM spec_entries WHERE invention_id = ? AND block = ?",
+        (invention_id, block),
+    ).fetchall()
+    for r in existing_rows:
+        r_norm = " ".join(str(r["text"] or "").lower().split())
+        if r_norm == norm_target:
+            if r["status"] == "proposed":
+                now = utc_now_iso()
+                new_ver = _bump_spec_version(conn, invention_id, now)
+                next_status = "rejected" if block == "rejected_paths" else "confirmed"
+                final_reason = clean_reason or str(r["reason"] or "").strip()
+                conn.execute(
+                    """
+                    UPDATE spec_entries
+                    SET status = ?, reason = ?, source = 'rd_co_engineer', spec_version = ?, updated_at = ?
+                    WHERE id = ? AND invention_id = ?
+                    """,
+                    (next_status, final_reason, new_ver, now, r["id"], invention_id),
+                )
+                _sync_spec_entry_memory(
+                    conn,
+                    invention_id=invention_id,
+                    spec_entry_id=r["id"],
+                    block=block,
+                    text=clean_text,
+                    reason=final_reason,
+                    source_type="rd_co_engineer",
+                    version=new_ver,
+                    now=now,
+                    settings=settings,
+                    embed_fn=embed_fn,
+                )
+                if commit:
+                    conn.commit()
+                return {
+                    "id": r["id"],
+                    "block": block,
+                    "status": next_status,
+                    "text": clean_text,
+                    "reason": final_reason,
+                    "source": "rd_co_engineer",
+                    "spec_version": new_ver,
+                }
+            return {
+                "id": r["id"],
+                "block": r["block"],
+                "status": r["status"],
+                "text": r["text"],
+                "reason": r["reason"],
+                "source": r["source"],
+                "spec_version": int(r["spec_version"]),
+            }
+
+    now = utc_now_iso()
+    new_ver = _bump_spec_version(conn, invention_id, now)
+    status = "rejected" if block == "rejected_paths" else "confirmed"
+    entry_id = new_id("spc")
+
+    conn.execute(
+        """
+        INSERT INTO spec_entries (
+            id, invention_id, block, status, text, reason, target_entry_id, source, spec_version, created_at, updated_at, action
+        )
+        VALUES (?, ?, ?, ?, ?, ?, NULL, 'rd_co_engineer', ?, ?, ?, 'add')
+        """,
+        (entry_id, invention_id, block, status, clean_text, clean_reason, new_ver, now, now),
+    )
+
+    _sync_spec_entry_memory(
+        conn,
+        invention_id=invention_id,
+        spec_entry_id=entry_id,
+        block=block,
+        text=clean_text,
+        reason=clean_reason,
+        source_type="rd_co_engineer",
+        version=new_ver,
+        now=now,
+        settings=settings,
+        embed_fn=embed_fn,
+    )
+
+    if commit:
+        conn.commit()
+
+    return {
+        "id": entry_id,
+        "block": block,
+        "status": status,
+        "text": clean_text,
+        "reason": clean_reason,
+        "source": "rd_co_engineer",
+        "spec_version": new_ver,
+    }
 
 
 def update_spec_entry(

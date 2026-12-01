@@ -276,6 +276,12 @@
             <button type="button" class="header-score-chip" id="inv-header-score" title="Open Viability Score view">
               <!-- Populated dynamically -->
             </button>
+
+            <!-- Brain 3: R&D Co-Engineer Workshop Trigger -->
+            <button type="button" class="rd-topbar-btn" id="open-rd-drawer-btn" title="Open R&D Co-Engineer Workshop (Brain 3)">
+              <span>🛠️ R&D Workshop</span>
+              <span class="rd-triage-badge hidden" id="rd-topbar-gap-badge">0</span>
+            </button>
           </div>
         </header>
 
@@ -551,6 +557,73 @@
             <!-- Populated dynamically: Cards for Patents, Market, Ease, Who Needs It, and Concept Lock -->
           </div>
         </div>
+
+        <!-- Backdrop for R&D Workshop Drawer -->
+        <div class="rd-drawer-backdrop hidden" id="rd-drawer-backdrop"></div>
+
+        <!-- Side Verdict Issue View Window (just off to the left of the R&D Workshop Drawer) -->
+        <aside class="panel rd-gap-inspector hidden" id="rd-gap-inspector" aria-label="Selected Verdict Issue Details">
+          <!-- Populated dynamically when a Verdict Gap chip is selected -->
+        </aside>
+
+        <!-- Brain 3: R&D Co-Engineer Workshop Slide-Out Drawer -->
+        <aside class="panel rd-workshop-drawer hidden" id="rd-workshop-drawer" aria-label="R&D Co-Engineer Workshop">
+          <div class="panel-head rd-drawer-head">
+            <div>
+              <h3>🛠️ R&D Co-Engineer Workshop</h3>
+              <span class="panel-sub">Brain 3 · DFM, Unit Economics &amp; Market Wedge Partner · Native web_search &amp; Recall</span>
+            </div>
+            <div class="advisor-head-actions">
+              <button type="button" class="btn-ghost" id="clear-rd-chat-btn" title="Clear R&D workshop chat">Clear</button>
+              <button type="button" class="btn-ghost" id="close-rd-drawer-btn" aria-label="Close R&D workshop">✕</button>
+            </div>
+          </div>
+
+          <div class="rd-scope-bar" id="rd-scope-bar">
+            <!-- Populated dynamically with invention name, spec version, and active tool status -->
+          </div>
+
+          <!-- Automated Gap Triage Section -->
+          <div class="rd-triage-panel" id="rd-triage-panel">
+            <div class="rd-triage-head">
+              <span>🎯 HIGH-IMPACT VERDICT GAPS <small class="rd-triage-subhint">· Click to inspect</small></span>
+              <span class="rd-triage-count" id="rd-triage-count">0 Gaps Detected</span>
+            </div>
+            <div class="rd-triage-chips" id="rd-triage-chips">
+              <!-- Populated dynamically with clickable action chips -->
+            </div>
+          </div>
+
+          <!-- Active Focus Banner -->
+          <div class="rd-focus-banner hidden" id="rd-focus-banner">
+            <div class="rd-focus-info">
+              <span class="rd-focus-tag" id="rd-focus-tag">FOCUS:</span>
+              <span id="rd-focus-label">Addressing gap…</span>
+            </div>
+            <div class="rd-focus-actions">
+              <button type="button" class="rd-focus-view-btn" id="rd-reopen-focus-btn" title="Inspect issue details">View Issue</button>
+              <button type="button" class="rd-focus-clear-btn" id="rd-clear-focus-btn" title="Clear active gap focus">✕</button>
+            </div>
+          </div>
+
+          <!-- In-Drawer Spec Confirmation Toast -->
+          <div class="rd-toast-banner hidden" id="rd-toast-banner" role="status">
+            <div class="rd-toast-body" id="rd-toast-body"></div>
+            <button type="button" class="rd-focus-clear-btn" id="rd-dismiss-toast-btn" aria-label="Dismiss notice">✕</button>
+          </div>
+
+          <div class="chat-thread rd-chat-thread" id="rd-chat-thread">
+            <!-- Populated dynamically -->
+          </div>
+
+          <form class="chat-composer rd-composer-form" id="rd-chat-form">
+            <textarea id="rd-chat-input" rows="3" maxlength="2000" placeholder="Ask about materials, dimensions, DFM &amp; BOM unit economics, target buyer wedge, or patent workarounds…"></textarea>
+            <div class="composer-bar">
+              <span class="composer-hint" id="rd-chat-status">8-turn memory tail · Grounded via web_search &amp; Live Spec</span>
+              <button type="submit" class="btn btn-primary btn-sm" id="rd-chat-send-btn">Ask Co-Engineer →</button>
+            </div>
+          </form>
+        </aside>
       </section>
 
       <!-- SCREEN 3: SETTINGS & USAGE LEDGER -->

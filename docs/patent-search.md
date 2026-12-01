@@ -19,7 +19,7 @@ The search endpoint is:
 
 `GET https://serpapi.com/search.json?engine=google_patents&q=...&api_key=...`
 
-The server builds the query from the open invention's Confirmed Spec plus active `distinction` and `rejection` terms. It asks SerpApi for a small page of hits (default 5 records, max 10) and requests only the fields the comparison needs:
+The server plans up to 4 distinct technical search angles from the open invention's Confirmed Spec plus active `distinction` and `rejection` terms (specific mechanism, formal patent-examiner/CPC synonyms, functional assembly, and a broad fallback), escalating across angles when initial results are empty or weak. Each call fetches 10 organic hits from SerpApi (`num=10`), deduplicates by publication number across angles, and hands the top ~14 unique candidate patents to Muse Ember. Each invention is guarded by a `10`-search cap (`INVENTIT_SERPAPI_MAX_SEARCHES_PER_INVENTION=10`) with no app-wide cap (`INVENTIT_SERPAPI_MAX_SEARCHES_TOTAL=0`). It extracts only the fields the comparison needs:
 - `patent_id` / `publication_number` (e.g., `US-11234567-B2` or `US20240012345A1`)
 - `title`
 - `abstract` / `snippet`

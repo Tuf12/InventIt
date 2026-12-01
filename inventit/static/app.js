@@ -2808,11 +2808,14 @@
     const pill = $("verdict-patent-pill");
     const pUsage = detail.patent_usage || {};
     const invUsed = pUsage.invention_searches || 0;
-    const invMax = pUsage.max_per_invention || 3;
+    const hasInvCap = pUsage.max_per_invention != null && pUsage.max_per_invention > 0;
+    const invMax = hasInvCap ? pUsage.max_per_invention : 10;
     const invLimit = Boolean(pUsage.invention_limit_reached);
     if (pill) {
       pill.textContent = patentOk
-        ? invLimit
+        ? !hasInvCap
+          ? `Google Patents (${invUsed} used)`
+          : invLimit
           ? `Google Patents (${invUsed}/${invMax} max reached)`
           : `Google Patents (${invUsed}/${invMax} used)`
         : "SERPAPI_API_KEY missing";
@@ -2920,6 +2923,9 @@
                   ev.publication_date ? `Published ${ev.publication_date}` : "",
                   ev.filing_date ? `Filed ${ev.filing_date}` : "",
                   ev.assignee ? ev.assignee : "",
+                  Array.isArray(ev.matched_queries) && ev.matched_queries.length > 1
+                    ? `Corroborated across ${ev.matched_queries.length} search angles`
+                    : "",
                 ].filter(Boolean);
                 return `
                   <article class="evidence-card">
@@ -2969,7 +2975,26 @@
       ? "SERPAPI_API_KEY is missing in .env — Google Patents search explains its state honestly and will never fabricate patent numbers from memory."
       : invLimit && patentCards.length === 0
       ? `Per-invention SerpApi limit reached (${invUsed}/${invMax} used). No prior patent records stored.`
-      : `Not checked yet (${invUsed}/${invMax} SerpApi searches used for this invention).`;
+      : hasInvCap
+      ? `Not checked yet (${invUsed}/${invMax} SerpApi searches used for this invention).`
+      : `Not checked yet (${invUsed} SerpApi searches used for this invention).`;
+
+    const executedAngles = Array.isArray(patPayload.queries_executed)
+      ? patPayload.queries_executed.filter((q) => q && q.query && q.angle !== "cached")
+      : [];
+    const sweepAnglesHtml =
+      executedAngles.length > 1
+        ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">
+            ${executedAngles
+              .map(
+                (q, idx) =>
+                  `<span class="turn-pill" title="${escapeHtml(q.angle || "")}">Angle ${idx + 1}: "${escapeHtml(
+                    q.query
+                  )}" (${Number(q.hits || 0)} hits)</span>`
+              )
+              .join("")}
+          </div>`
+        : "";
 
     const patBodyHtml =
       patRep && patRep.summary_text
@@ -2977,10 +3002,17 @@
           <div class="verdict-prose-group">
             <div class="verdict-badges-row">
               ${_closenessBadge(patPayload.overall_closeness || "unknown")}
-              ${patPayload.query ? `<span class="turn-pill">Query: "${escapeHtml(patPayload.query)}"</span>` : ""}
+              ${
+                executedAngles.length > 1
+                  ? `<span class="turn-pill">Swept ${executedAngles.length} patent angles</span>`
+                  : patPayload.query
+                  ? `<span class="turn-pill">Query: "${escapeHtml(patPayload.query)}"</span>`
+                  : ""
+              }
               ${patPayload.cached_search ? `<span class="turn-pill">Cached for Spec</span>` : ""}
-              <span class="turn-pill">${patentCards.length} patent record${patentCards.length === 1 ? "" : "s"}</span>
+              <span class="turn-pill">${patentCards.length} unique patent record${patentCards.length === 1 ? "" : "s"}</span>
             </div>
+            ${sweepAnglesHtml}
             ${
               patPayload.warning
                 ? `<div class="verdict-audit-note">${escapeHtml(patPayload.warning)}</div>`
@@ -3962,16 +3994,27 @@
     const patent = rt.patent || {};
     const pUsage = patent.usage || {};
     const totalSearches = pUsage.total_searches != null ? pUsage.total_searches : 0;
-    const maxTotal = pUsage.max_total_searches || patent.max_searches_total || 3;
-    const totalLimit = Boolean(pUsage.total_limit_reached);
+    const rawMaxTotal =
+      pUsage.max_total_searches !== undefined ? pUsage.max_total_searches : patent.max_searches_total;
+    const hasTotalCap = rawMaxTotal != null && rawMaxTotal > 0;
+    const totalLimit = Boolean(hasTotalCap && pUsage.total_limit_reached);
+    const perInvCap =
+      pUsage.max_per_invention !== undefined ? pUsage.max_per_invention : patent.max_searches_per_invention;
+    const perInvText = perInvCap && perInvCap > 0 ? `max ${perInvCap}/invention` : "no per-invention cap";
     const patentDetail = patent.blocker
       ? patent.blocker
-      : `SERPAPI_API_KEY configured · ${totalSearches} of ${maxTotal} contest searches used (${Math.max(0, maxTotal - totalSearches)} remaining · max ${patent.max_searches_per_invention || 3}/invention).`;
+      : hasTotalCap
+      ? `SERPAPI_API_KEY configured · ${totalSearches} of ${rawMaxTotal} app searches used (${Math.max(0, rawMaxTotal - totalSearches)} remaining · ${perInvText}).`
+      : `SERPAPI_API_KEY configured · ${totalSearches} total searches run (no app-wide cap · ${perInvText}).`;
     const patentBadge = !patent.api_key_configured
       ? "Key Missing"
       : totalLimit
       ? "Limit Reached"
-      : `${totalSearches}/${maxTotal} Used`;
+      : hasTotalCap
+      ? `${totalSearches}/${rawMaxTotal} Used`
+      : perInvCap && perInvCap > 0
+      ? `Connected (${perInvCap}/Inv)`
+      : "Connected";
 
     const connRow = (title, detail, ok, badgeLabel) => `
       <div class="conn-row">

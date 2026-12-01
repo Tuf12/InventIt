@@ -8,13 +8,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODEL_ID = "muse-ember-1.0"
-META_BASE_URL = "https://api.meta.ai/v1"
+META_BASE_URL = "http://127.0.0.1:47321/v1"
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 EMBEDDING_MODEL = "nomic-embed-text:latest"
 
 
-def load_env_file(path: Path | None = None) -> None:
-    """Load KEY=VALUE lines into the environment without overriding existing vars."""
+def load_env_file(path: Path | None = None, *, override: bool = False) -> None:
+    """Load KEY=VALUE lines from .env into the process environment."""
     env_path = path or (REPO_ROOT / ".env")
     if not env_path.is_file():
         return
@@ -26,7 +26,10 @@ def load_env_file(path: Path | None = None) -> None:
         key = key.strip()
         value = value.strip().strip('"').strip("'")
         if key:
-            os.environ.setdefault(key, value)
+            if override:
+                os.environ[key] = value
+            else:
+                os.environ.setdefault(key, value)
 
 
 def _env_flag(name: str, default: bool) -> bool:
@@ -55,7 +58,8 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    load_env_file()
+    # Refresh from .env on Uvicorn hot-reload while preserving monkeypatch overrides under pytest
+    load_env_file(override=("PYTEST_CURRENT_TEST" not in os.environ))
     db_value = os.environ.get("INVENTIT_DB_PATH", "data/inventit.db").strip()
     db_path = Path(db_value)
     if not db_path.is_absolute():
@@ -65,13 +69,14 @@ def load_settings() -> Settings:
     except ValueError:
         spend_warn = 8.0
     try:
-        serpapi_max_total = int(os.environ.get("INVENTIT_SERPAPI_MAX_SEARCHES_TOTAL", "3") or "3")
+        # 0 (or negative) means no global cap across app usage
+        serpapi_max_total = int(os.environ.get("INVENTIT_SERPAPI_MAX_SEARCHES_TOTAL", "0") or "0")
     except ValueError:
-        serpapi_max_total = 3
+        serpapi_max_total = 0
     try:
-        serpapi_max_per_inv = int(os.environ.get("INVENTIT_SERPAPI_MAX_SEARCHES_PER_INVENTION", "3") or "3")
+        serpapi_max_per_inv = int(os.environ.get("INVENTIT_SERPAPI_MAX_SEARCHES_PER_INVENTION", "10") or "10")
     except ValueError:
-        serpapi_max_per_inv = 3
+        serpapi_max_per_inv = 10
     try:
         port = int(os.environ.get("INVENTIT_PORT", "8787") or "8787")
     except ValueError:

@@ -19,6 +19,8 @@ from inventit.adapters.patent import (
     PatentKeyMissingError,
     PatentLimitReachedError,
     PatentSearchError,
+    _check_search_budget,
+    execute_adaptive_patent_sweep,
     execute_guarded_patent_search,
 )
 from inventit.chat import _aggregate_turn_usage
@@ -33,6 +35,7 @@ from inventit.memory import (
 from inventit.store import (
     CRITERIA_SPECS,
     calculate_viability_score,
+    get_cached_patent_cards,
     get_dismissed_product_urls,
     get_invention_detail,
     normalize_comparable_url,
@@ -147,6 +150,24 @@ _QUERY_FILLER_WORDS = frozenset(
         "every",
         "other",
         "another",
+        "are",
+        "was",
+        "were",
+        "been",
+        "being",
+        "fits",
+        "fit",
+        "grips",
+        "back",
+        "butt",
+        "small",
+        "large",
+        "ideal",
+        "concept",
+        "sites",
+        "site",
+        "holds",
+        "hold",
     }
 )
 
@@ -200,6 +221,40 @@ _DISTINCTION_GUARD_ITEM_SCHEMA: dict[str, Any] = {
 
 
 # --- Step 1: Patent Closeness ---
+
+PATENT_QUERY_PLAN_INSTRUCTIONS = """TASK: GOOGLE PATENTS MULTI-ANGLE PRIOR-ART QUERY PLANNER
+Generate 4 distinct, concise Google Patents keyword queries ordered from specific to broad so we do NOT miss a blocking patent hidden behind formal patent-examiner vocabulary.
+- Read <invention_identity> and <invention_guardrails>.
+- Plain space-separated technical keywords ONLY (3 to 6 words per query; 2 to 4 words for `broad_fallback_query`).
+- NO boolean operators (`OR`, `AND`, `NOT`), NO parentheses, NO conversational filler ("small", "ideal", "butt", "back", "concept", "allows").
+- Make the 4 angles genuinely distinct:
+  1. `specific_mechanism_query`: Direct everyday + engineering mechanism and target object (e.g. "pencil end cap scraper attachment").
+  2. `patent_terminology_query`: Formal patent-examiner / CPC synonyms replacing colloquial words (e.g. "writing implement ferrule blade tool" or "HVAC floor register temporary debris cover").
+  3. `functional_assembly_query`: Structural coupling + mechanical action solving the core job (e.g. "slip-on elastomer sleeve scraping tool").
+  4. `broad_fallback_query`: Short 2-4 word broad prior-art anchor guaranteed to return hits if narrower queries return zero (e.g. "writing utensil scraper" or "floor register cover").
+- Also list 6 to 10 lowercase single-word `core_relevance_terms` (stems/nouns across both everyday and patent-ese phrasing) used to rank candidate patent abstracts."""
+
+PATENT_QUERY_PLAN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "specific_mechanism_query": {"type": "string"},
+        "patent_terminology_query": {"type": "string"},
+        "functional_assembly_query": {"type": "string"},
+        "broad_fallback_query": {"type": "string"},
+        "core_relevance_terms": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+    },
+    "required": [
+        "specific_mechanism_query",
+        "patent_terminology_query",
+        "functional_assembly_query",
+        "broad_fallback_query",
+        "core_relevance_terms",
+    ],
+    "additionalProperties": False,
+}
 
 PATENT_STEP_INSTRUCTIONS = """TASK: VIABILITY VERDICT STEP 1 — PATENT CLOSENESS (GOOGLE PATENTS)
 Compare the supplied published patent records in <patent_records> against THIS invention's Confirmed Spec (<invention_identity>) and <invention_guardrails>.
@@ -359,7 +414,7 @@ At this stage, the inventor has an idea (plus any mechanism, DFM, BOM, or target
    - `problem_need` & `market_potential`: Grade how real, painful, and frequent the problem is for its natural target demographic and whether real money is spent in this category—even if the inventor has not yet locked a named customer or pilot. Credit a sharp beachhead buyer wedge when confirmed in <invention_identity>.
    - `economic_viability`: Grade BOM/manufacturing cost plausibility vs. competitor retail price anchors (can a product of this part count, material, and DFM process plausibly be made and sold with healthy margin?). Credit grounded DFM/BOM/price math in <invention_identity> without demanding a third-party factory quote.
    - `feasibility`: Grade whether established physics, materials, and standard manufacturing processes can reliably produce this mechanism without fatal traps. Normal shop-floor dial-in tasks (mold shrinkage compensation, final seal durometer tuning, cycle-life bench testing) are routine R&D steps, NOT heavy feasibility penalties.
-   - `patentability`: Grade strictly from the supplied Google Patents sample (`0` to `10`). When all checked Google Patents records are distant with a clear mechanical fork, score `patentability` high (`7.5`–`9.0`) on the sampled evidence—NEVER null or slash `patentability` just because 5 SerpApi records are not an exhaustive legal FTO search. Leave `patentability` `null` ONLY when zero patent records were evaluated.
+   - `patentability`: Grade strictly from the supplied Google Patents sample (`0` to `10`). When all checked Google Patents records are distant with a clear mechanical fork, score `patentability` high (`7.5`–`9.0`) on the sampled evidence—NEVER null or slash `patentability` just because a sampled Google Patents sweep is not an exhaustive legal FTO search. Leave `patentability` `null` ONLY when zero patent records were evaluated.
    - `development_readiness` (Spec & engineering clarity): Grade (`0` to `10`) strictly on how clearly the mechanism, materials, dimensions, DFM path, and target wedge are defined ON PAPER in <invention_identity> and walkthroughs to start building a prototype—NEVER require an already-built physical prototype or physical test data to score `7`–`10`.
 3. KEEP GENUINE CONCEPT DEALBREAKERS STRICT:
    - Still score strictly low when the idea itself has an intrinsic flaw: e.g., a cheap existing product already solves 90%+ of the exact pain (`differentiation`, `practical_advantage`), a published patent closely anticipates the mechanism (`patentability`), physics/safety/regulatory walls make the design unworkable (`feasibility`), or intrinsic BOM complexity fundamentally exceeds what buyers pay for the job (`economic_viability`)."""
@@ -479,7 +534,7 @@ WHO_NEEDS_IT_SCHEMA: dict[str, Any] = {
 _CRITERION_RUBRIC_HINTS: dict[str, str] = {
     "problem_need": "0-10: How real, acute, frequent, and costly the underlying problem is for its natural user segment (never dock because no buyer/pilot is signed yet).",
     "differentiation": "0-10: How meaningfully distinct the mechanism/solution is vs. verified existing products and workarounds (low if cheap existing products already do 90%+ of the job).",
-    "patentability": "0-10 or null: Mechanistic separation across the evaluated Google Patents sample (7.5-9.0 if all checked records are distant with clear mechanical forks; null ONLY if zero patent records were evaluated—never null or dock merely because SerpApi checked a 5-patent sample).",
+    "patentability": "0-10 or null: Mechanistic separation across the evaluated Google Patents sample (7.5-9.0 if all checked records are distant with clear mechanical forks; null ONLY if zero patent records were evaluated—never null or dock merely because a sampled Google Patents sweep is not a full legal FTO search).",
     "feasibility": "0-10: Whether physics, materials, and standard manufacturing processes can reliably build this mechanism without fatal traps (routine mold-shrinkage or bench tuning is normal, not a heavy penalty).",
     "market_potential": "0-10 or null: Directional demand, addressable user base, and willingness-to-pay in this problem space (credit a clear beachhead wedge; never dock for lacking signed buyers/LOIs).",
     "economic_viability": "0-10 or null: Plausibility of BOM + manufacturing unit cost vs. realistic selling price and competitor price anchors (credit grounded DFM/cost specs in <invention_identity>; never demand formal vendor RFQ quotes).",
@@ -572,7 +627,7 @@ Check every criterion for five failure modes (both over-optimism AND unfair late
 1. Optimism bias on real dealbreakers: Did Pass 1 give generous Differentiation, Practical Advantage, or Economic Viability despite a cheap existing product solving 90%+ of the pain, severe physics/regulatory walls, or upside-down BOM unit economics?
 2. Neighbor substitution: Did Pass 1 grade a familiar lookalike's simple shell or mismatched buyer instead of THIS invention's confirmed mechanism and workflow?
 3. Ignored disputes or guardrails: Did Pass 1 overlook an inventor `drift_correction` / `rating_dispute` or re-assume a `rejection` branch?
-4. Guessed missing pipeline steps: Did Pass 1 invent a numeric score where a pipeline step never ran (e.g., `patentability` with 0 patent records)? Note: If Google Patents DID evaluate records (e.g. 5 records), keep `patentability` numeric—NEVER null or slash it merely because 5 records are not a full legal FTO search!
+4. Guessed missing pipeline steps: Did Pass 1 invent a numeric score where a pipeline step never ran (e.g., `patentability` with 0 patent records)? Note: If Google Patents DID evaluate records, keep `patentability` numeric—NEVER null or slash it merely because a sampled Google Patents sweep is not a full legal FTO search!
 5. Unfair late-stage traction penalties (RAISE WHEN FOUND): Did Pass 1 dock `market_potential`, `problem_need`, `economic_viability`, `feasibility`, or `development_readiness` (Spec & engineering clarity) because the inventor lacks signed buyers/pilots, formal vendor RFQ quotes, or a physical prototype/test report? If so, RAISE those scores to reflect intrinsic idea-stage viability and paper-spec clarity!
 
 Adjust or confirm each criterion (`0` to `10` or `null`), explain what you challenged or corrected in `challenge_note`, and state the candid `verdict_label` (`"Worth pursuing"`, `"Proceed with caution"`, or `"Needs a rethink"`), `pursuit_summary`, `strongest_attribute`, `biggest_risk` (must be an intrinsic product/market/physics/patent risk, NEVER "no signed buyer or vendor quote yet"), `critical_unknown`, and one concrete `next_action` (e.g. dialing in a specific gap in R&D Co-Engineer or running a cheap $50 validation check—never generic "do more research").
@@ -722,7 +777,163 @@ def build_patent_search_query(conn: sqlite3.Connection, invention_id: str) -> st
 
     if not keywords:
         return str(inv["name"] or inv["starter_sentence"] or "mechanical apparatus").strip()[:120]
-    return " ".join(keywords[:8])
+    return " ".join(keywords[:6])
+
+
+def build_fallback_patent_angles(
+    conn: sqlite3.Connection,
+    invention_id: str,
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Deterministic multi-angle fallback queries from Confirmed Spec if LLM planner is skipped."""
+    inv = conn.execute("SELECT name, starter_sentence FROM inventions WHERE id = ?", (invention_id,)).fetchone()
+    if not inv:
+        raise KeyError(f"Invention '{invention_id}' not found.")
+
+    spec_rows = conn.execute(
+        """
+        SELECT block, text
+        FROM spec_entries
+        WHERE invention_id = ?
+          AND status = 'confirmed'
+          AND block IN ('concept_mechanism', 'how_it_differs', 'key_constraints')
+        ORDER BY CASE block WHEN 'concept_mechanism' THEN 0 WHEN 'how_it_differs' THEN 1 ELSE 2 END, created_at ASC
+        """,
+        (invention_id,),
+    ).fetchall()
+
+    def _extract_words(text: str, cap: int = 12) -> list[str]:
+        out: list[str] = []
+        seen_local: set[str] = set()
+        for m in _QUERY_WORD_RE.finditer(text or ""):
+            low = m.group(0).lower().strip("-_")
+            if len(low) < 3 or low.isdigit() or low in _QUERY_FILLER_WORDS:
+                continue
+            if low not in seen_local:
+                seen_local.add(low)
+                out.append(low)
+            if len(out) >= cap:
+                break
+        return out
+
+    name_words = _extract_words(str(inv["name"] or ""), cap=6)
+    mech_words = _extract_words(
+        " ".join(str(r["text"] or "") for r in spec_rows if r["block"] == "concept_mechanism")
+        or str(inv["starter_sentence"] or ""),
+        cap=10,
+    )
+    diff_words = _extract_words(
+        " ".join(str(r["text"] or "") for r in spec_rows if r["block"] != "concept_mechanism"),
+        cap=8,
+    )
+
+    all_terms: list[str] = []
+    for w in name_words + mech_words + diff_words:
+        if w not in all_terms:
+            all_terms.append(w)
+
+    primary = build_patent_search_query(conn, invention_id)
+    angles: list[dict[str, str]] = [{"angle": "specific_mechanism", "query": primary}]
+
+    if len(all_terms) >= 4:
+        alt_mech = " ".join((name_words[:2] + [w for w in mech_words if w not in name_words[:2]])[:5])
+        if alt_mech and alt_mech != primary:
+            angles.append({"angle": "functional_assembly", "query": alt_mech})
+    if diff_words:
+        diff_q = " ".join((name_words[:2] + [w for w in diff_words if w not in name_words[:2]])[:5])
+        if diff_q:
+            angles.append({"angle": "patent_terminology", "query": diff_q})
+    if len(all_terms) >= 2:
+        broad_q = " ".join(all_terms[:3])
+        if broad_q:
+            angles.append({"angle": "broad_fallback", "query": broad_q})
+
+    return angles, all_terms[:10]
+
+
+def _clean_planned_patent_query(raw: Any) -> str:
+    txt = str(raw or "").strip()
+    # Strip boolean operators or stray punctuation that over-constrain Google Patents
+    txt = re.sub(r"\b(AND|OR|NOT)\b", " ", txt)
+    txt = re.sub(r"[()\"';]+", " ", txt)
+    txt = re.sub(r"\s+", " ", txt).strip()
+    words = txt.split(" ")
+    return " ".join(words[:7]).strip()
+
+
+def plan_patent_search_angles(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    invention_id: str,
+    on_recall: Any,
+    on_usage: Any,
+    embed_fn: EmbedFn | None = None,
+    transport_fn: TransportFn | None = None,
+) -> tuple[list[dict[str, str]], list[str], list[dict[str, Any]]]:
+    """Use Muse Ember to generate 4 distinct patent-search angles (colloquial + formal patent-ese + broad)."""
+    fallback_angles, fallback_terms = build_fallback_patent_angles(conn, invention_id)
+    front = build_front_instructions(conn, invention_id, step_instructions=PATENT_QUERY_PLAN_INSTRUCTIONS)
+    dynamic = build_dynamic_turn_context(
+        conn,
+        invention_id=invention_id,
+        current_ask=(
+            "Generate 4 distinct Google Patents search queries (specific mechanism, formal patent-examiner "
+            "terminology/synonyms, functional assembly, and broad fallback) plus core_relevance_terms."
+        ),
+        step_type="patent_query_plan",
+        settings=settings,
+        embed_fn=embed_fn,
+    )
+    try:
+        plan_res = run_ember_with_recall(
+            settings,
+            invention_id=invention_id,
+            step_kind="verdict_patent_query_plan",
+            instructions=front["instructions"],
+            input_items=dynamic["input_items"],
+            recall_tool=RECALL_INVENTION_TOOL,
+            on_recall=on_recall,
+            on_usage=on_usage,
+            json_schema_name="verdict_patent_query_plan",
+            json_schema=PATENT_QUERY_PLAN_SCHEMA,
+            reasoning_effort="low",
+            max_output_tokens=600,
+            max_recalls=0,
+            transport_fn=transport_fn,
+        )
+    except Exception:
+        return fallback_angles, fallback_terms, []
+
+    usage_rounds = list(plan_res.get("usage_rounds") or [])
+    st = plan_res.get("structured") if isinstance(plan_res.get("structured"), dict) else {}
+    if not st:
+        return fallback_angles, fallback_terms, usage_rounds
+
+    planned: list[dict[str, str]] = []
+    for angle_key, field_key in (
+        ("specific_mechanism", "specific_mechanism_query"),
+        ("patent_terminology", "patent_terminology_query"),
+        ("functional_assembly", "functional_assembly_query"),
+        ("broad_fallback", "broad_fallback_query"),
+    ):
+        cleaned = _clean_planned_patent_query(st.get(field_key))
+        if cleaned:
+            planned.append({"angle": angle_key, "query": cleaned})
+
+    if not planned:
+        return fallback_angles, fallback_terms, usage_rounds
+
+    terms: list[str] = []
+    raw_terms = st.get("core_relevance_terms") if isinstance(st.get("core_relevance_terms"), list) else []
+    for t in raw_terms:
+        clean_t = str(t or "").strip().lower()
+        if len(clean_t) >= 3 and clean_t not in terms:
+            terms.append(clean_t)
+    for ft in fallback_terms:
+        if ft not in terms:
+            terms.append(ft)
+
+    return planned, terms[:12], usage_rounds
 
 
 def _default_probe_url_live(url: str) -> bool:
@@ -942,7 +1153,7 @@ def run_patent_check_step(
     transport_fn: TransportFn | None = None,
     embed_fn: EmbedFn | None = None,
 ) -> dict[str, Any]:
-    """Step 1: Query Google Patents via SerpApi, persist trimmed comparison_cards, and run Ember fork analysis."""
+    """Step 1: Run adaptive multi-angle Google Patents sweep via SerpApi and Ember mechanical-fork analysis."""
     inv = conn.execute("SELECT id, spec_version FROM inventions WHERE id = ?", (invention_id,)).fetchone()
     if not inv:
         raise KeyError(f"Invention '{invention_id}' not found.")
@@ -953,18 +1164,69 @@ def run_patent_check_step(
         )
 
     spec_version = int(inv["spec_version"])
-    query = custom_query.strip() or build_patent_search_query(conn, invention_id)
-    search_runner = patent_search_fn or execute_guarded_patent_search
+    clean_custom = custom_query.strip()
+    fallback_query = clean_custom or build_patent_search_query(conn, invention_id)
+
+    recalls, on_recall, on_usage = _make_ember_callbacks(
+        conn, settings, invention_id=invention_id, embed_fn=embed_fn
+    )
+    plan_usage_rounds: list[dict[str, Any]] = []
 
     try:
-        search_res = search_runner(
-            conn,
-            settings,
-            invention_id=invention_id,
-            spec_version=spec_version,
-            query=query,
-            force_refresh=force_refresh,
-        )
+        if clean_custom or patent_search_fn is not None:
+            search_runner = patent_search_fn or execute_guarded_patent_search
+            search_res = search_runner(
+                conn,
+                settings,
+                invention_id=invention_id,
+                spec_version=spec_version,
+                query=fallback_query,
+                force_refresh=force_refresh,
+            )
+            primary_query = fallback_query
+        else:
+            # Fast-path spec-version cache or budget/key check BEFORE invoking LLM query planner
+            cached_spec_cards = (
+                get_cached_patent_cards(conn, invention_id, spec_version=spec_version)
+                if not force_refresh
+                else []
+            )
+            if cached_spec_cards:
+                search_res = execute_adaptive_patent_sweep(
+                    conn,
+                    settings,
+                    invention_id=invention_id,
+                    spec_version=spec_version,
+                    query_angles=[{"angle": "cached", "query": fallback_query}],
+                    force_refresh=False,
+                )
+                primary_query = fallback_query
+            else:
+                if not settings.serpapi_key_configured:
+                    raise PatentKeyMissingError("SERPAPI_API_KEY is not configured.")
+                can_search, _ = _check_search_budget(conn, settings, invention_id=invention_id)
+                if can_search and transport_fn is None:
+                    planned_angles, planned_terms, plan_usage_rounds = plan_patent_search_angles(
+                        conn,
+                        settings,
+                        invention_id=invention_id,
+                        on_recall=on_recall,
+                        on_usage=on_usage,
+                        embed_fn=embed_fn,
+                    )
+                else:
+                    planned_angles, planned_terms = build_fallback_patent_angles(conn, invention_id)
+
+                primary_query = planned_angles[0]["query"] if planned_angles else fallback_query
+                search_res = execute_adaptive_patent_sweep(
+                    conn,
+                    settings,
+                    invention_id=invention_id,
+                    spec_version=spec_version,
+                    query_angles=planned_angles,
+                    core_terms=planned_terms,
+                    force_refresh=force_refresh,
+                )
     except PatentKeyMissingError as exc:
         msg = (
             "SERPAPI_API_KEY is not configured in .env. Patent Closeness uses published Google Patents records "
@@ -977,7 +1239,7 @@ def run_patent_check_step(
             status="failed",
             summary_text=msg,
             payload={
-                "query": query,
+                "query": fallback_query,
                 "overall_closeness": "unknown",
                 "missing_serpapi_key": True,
                 "blocker": str(exc),
@@ -995,7 +1257,7 @@ def run_patent_check_step(
             status="failed",
             summary_text=msg,
             payload={
-                "query": query,
+                "query": fallback_query,
                 "overall_closeness": "unknown",
                 "error": str(exc),
                 "patent_count": 0,
@@ -1004,11 +1266,26 @@ def run_patent_check_step(
         )
         return {"report": rep, "skipped_ember": True}
 
+    queries_executed = search_res.get("queries_executed") or []
+    executed_q_strings = [
+        str(q.get("query") or "").strip()
+        for q in queries_executed
+        if isinstance(q, dict) and str(q.get("query") or "").strip()
+    ]
+    query_summary = primary_query
+    if len(executed_q_strings) > 1:
+        query_summary = " | ".join(executed_q_strings)
+
     cards = search_res.get("cards") or []
     if not cards:
+        angles_desc = (
+            f'{len(executed_q_strings)} search angles ({query_summary})'
+            if len(executed_q_strings) > 1
+            else f'query "{primary_query}"'
+        )
         msg = (
-            f'Google Patents query "{query}" returned 0 published records. '
-            "Zero hits on one keyword query does not prove patent clearance—treat patent closeness as unknown or refine mechanism terms."
+            f"Google Patents {angles_desc} returned 0 published records. "
+            "Zero hits across keyword searches does not prove legal clearance—treat patent closeness as unknown or try a Custom Query with alternate mechanism terms."
         )
         rep = upsert_verdict_report(
             conn,
@@ -1017,12 +1294,14 @@ def run_patent_check_step(
             status="succeeded",
             summary_text=msg,
             payload={
-                "query": query,
+                "query": primary_query,
+                "queries_executed": queries_executed,
                 "overall_closeness": "unknown",
                 "cached_search": bool(search_res.get("cached")),
                 "warning": search_res.get("warning"),
                 "patent_count": 0,
                 "patent_comparisons": [],
+                "usage": _aggregate_turn_usage(plan_usage_rounds) if plan_usage_rounds else None,
             },
             spec_version=spec_version,
         )
@@ -1030,8 +1309,14 @@ def run_patent_check_step(
 
     front = build_front_instructions(conn, invention_id, step_instructions=PATENT_STEP_INSTRUCTIONS)
     evidence_xml = _format_patent_cards_xml(cards)
+    sweep_header = (
+        f"Google Patents adaptive sweep executed across {len(executed_q_strings)} angles ({query_summary}) "
+        f"yielding {len(cards)} deduplicated published records."
+        if len(executed_q_strings) > 1
+        else f'Google Patents query executed: "{primary_query}" ({len(cards)} published records).'
+    )
     ask = (
-        f'Google Patents query executed: "{query}" ({len(cards)} published records).\n'
+        f"{sweep_header}\n"
         "Compare every record in <patent_records> against THIS invention's Confirmed Spec, name exact publication numbers "
         "and mechanical forks, and distill distinction guardrails."
     )
@@ -1045,9 +1330,6 @@ def run_patent_check_step(
         embed_fn=embed_fn,
     )
 
-    recalls, on_recall, on_usage = _make_ember_callbacks(
-        conn, settings, invention_id=invention_id, embed_fn=embed_fn
-    )
     ember_res = run_ember_with_recall(
         settings,
         invention_id=invention_id,
@@ -1086,7 +1368,8 @@ def run_patent_check_step(
         embed_fn=embed_fn,
         commit=False,
     )
-    step_usage = _aggregate_turn_usage(ember_res.get("usage_rounds") or [])
+    all_usage_rounds = plan_usage_rounds + list(ember_res.get("usage_rounds") or [])
+    step_usage = _aggregate_turn_usage(all_usage_rounds)
 
     rep = upsert_verdict_report(
         conn,
@@ -1095,7 +1378,9 @@ def run_patent_check_step(
         status="succeeded",
         summary_text=summary_prose,
         payload={
-            "query": query,
+            "query": primary_query,
+            "queries_executed": queries_executed,
+            "raw_unique_count": search_res.get("raw_unique_count"),
             "overall_closeness": overall_closeness,
             "cached_search": bool(search_res.get("cached")),
             "search_source": search_res.get("source"),
@@ -1599,7 +1884,7 @@ def _build_gathered_evidence_xml(detail: dict[str, Any], *, preliminary_only: bo
 
     if has_patents and pat_rep:
         blocks.append(f"  [PATENT CLOSENESS — EVALUATED ({len(patent_cards)} Google Patents records)]:\n{pat_rep.get('summary_text', '')}")
-        blocks.append(_format_patent_cards_xml(patent_cards[:5]))
+        blocks.append(_format_patent_cards_xml(patent_cards[:8]))
     else:
         blocks.append(
             "  [PATENT CLOSENESS — NOT EVALUATED / NO PATENT RECORDS]: Leave `patentability.score = null` (Unknown)."

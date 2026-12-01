@@ -1440,6 +1440,8 @@ def get_invention_detail(conn: sqlite3.Connection, invention_id: str) -> dict[st
         except json.JSONDecodeError:
             c["evidence"] = {}
         comparisons.setdefault(c["kind"], []).append(c)
+    if comparisons.get("patent"):
+        comparisons["patent"] = _sort_patent_cards_by_closeness(comparisons["patent"])
 
     ass_rows = conn.execute(
         "SELECT * FROM assessments WHERE invention_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 5",
@@ -1548,16 +1550,41 @@ def count_patent_searches(
     return int(row["cnt"]) if row and row["cnt"] is not None else 0
 
 
+_PATENT_CLOSENESS_SORT_RANK = {
+    "close": 0,
+    "neighbor": 1,
+    "unknown": 2,
+    "distant": 3,
+}
+
+
+def _sort_patent_cards_by_closeness(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Order patent cards so close/neighbor prior art surfaces first ahead of distant records."""
+    def _sort_key(card: dict[str, Any]) -> tuple[int, float]:
+        ev = card.get("evidence") if isinstance(card.get("evidence"), dict) else {}
+        closeness = str(ev.get("closeness") or "").strip().lower()
+        c_rank = _PATENT_CLOSENESS_SORT_RANK.get(closeness, 2)
+        try:
+            rel_score = float(ev.get("relevance_score") or 0.0)
+        except (TypeError, ValueError):
+            rel_score = 0.0
+        return (c_rank, -rel_score)
+
+    return sorted(cards, key=_sort_key)
+
+
 def patent_usage_summary(
     conn: sqlite3.Connection,
     settings: Settings,
     *,
     invention_id: str | None = None,
 ) -> dict[str, Any]:
-    """Summary of SerpApi search usage against configured limits."""
+    """Summary of SerpApi search usage against configured limits (0 or negative = uncapped)."""
     total_searches = count_patent_searches(conn, status="succeeded")
     max_total = settings.serpapi_max_searches_total
     max_per_inv = settings.serpapi_max_searches_per_invention
+    has_total_cap = max_total > 0
+    has_inv_cap = max_per_inv > 0
 
     inv_searches = (
         count_patent_searches(conn, invention_id=invention_id, status="succeeded")
@@ -1569,13 +1596,17 @@ def patent_usage_summary(
         "provider": "google_patents_serpapi",
         "api_key_configured": settings.serpapi_key_configured,
         "total_searches": total_searches,
-        "max_total_searches": max_total,
-        "total_remaining": max(0, max_total - total_searches),
-        "total_limit_reached": total_searches >= max_total,
+        "max_total_searches": max_total if has_total_cap else None,
+        "total_remaining": max(0, max_total - total_searches) if has_total_cap else None,
+        "total_limit_reached": (total_searches >= max_total) if has_total_cap else False,
         "invention_searches": inv_searches if invention_id else None,
-        "max_per_invention": max_per_inv,
-        "invention_remaining": max(0, max_per_inv - inv_searches) if invention_id else None,
-        "invention_limit_reached": (inv_searches >= max_per_inv) if invention_id else False,
+        "max_per_invention": max_per_inv if has_inv_cap else None,
+        "invention_remaining": (
+            max(0, max_per_inv - inv_searches) if (invention_id and has_inv_cap) else None
+        ),
+        "invention_limit_reached": (
+            (inv_searches >= max_per_inv) if (invention_id and has_inv_cap) else False
+        ),
     }
 
 
@@ -1612,7 +1643,7 @@ def get_cached_patent_cards(
         except json.JSONDecodeError:
             c["evidence"] = {}
         cards.append(c)
-    return cards
+    return _sort_patent_cards_by_closeness(cards)
 
 
 def save_patent_comparison_cards(
@@ -1805,7 +1836,7 @@ def update_patent_comparison_analyses(
 
     if commit:
         conn.commit()
-    return updated_cards
+    return _sort_patent_cards_by_closeness(updated_cards)
 
 
 def add_inventor_product_url(

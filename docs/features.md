@@ -87,6 +87,15 @@ Accessible via the workspace header or contextual triggers on the Scorecard and 
 
 ---
 
+## `Export PDF`: Invention Handoff Brief
+
+When an invention is ready to take outside the app—to a patent attorney, a machine shop / contract manufacturer, or a partner—**Export PDF** ([handoff-export.md](handoff-export.md)) compiles confirmed SQLite records into a clean, print-ready brief (`@media print` → Save as PDF) with zero extra PDF library dependencies:
+- **Audience Presets & Toggles:** Choose **Patent Attorney Disclosure**, **Manufacturer / Prototype RFQ**, or **Full Invention Dossier**, with checkboxes to hide internal viability scores or rejected paths when sharing externally.
+- **Auto-Populated Ground Truth:** Pulls confirmed-only `spec_entries` (never unaccepted proposals), multi-view sketches, clickable Google Patents cards, and adopted R&D DFM parameters at $0 LLM cost.
+- **Optional Q&A + Draft with Ember:** Answer or skip audience-specific follow-up questions (e.g., conception/disclosure dates, target batch volume, core point of novelty), with **`Draft with Ember`** available to synthesize grounded suggestions from existing project facts without fabricating personal or legal details.
+
+---
+
 ## Out of scope for the product
 
 - Decorative analytics chart dashboards with no grounded spec or evidence workflow.

@@ -141,7 +141,29 @@ Phase 6 introduces **Brain 3 (The R&D Co-Engineer)**—an inventive DFM and prot
 
 *Exit Gate 6C (PASSED):* End-to-end demonstration completed on the vent blocker (`inv_c6fb0fd88ce9`). Missing material and tooling gaps were triaged, Brain 3 proposed heat-stabilized PP injection molding with concrete dimensions and tolerances, options were adopted and confirmed into Live Spec v31, and Step 5 re-scoring verified that the Potential Score increased from 53.3 to 54.4 with Differentiation and Practical Advantage raised.
 
-### Phase 7 — Recording polish & hackathon submission
+### Phase 7 — Invention Handoff Brief & PDF Export
+
+**Target: December 2.**
+
+Phase 7 turns an invention's confirmed Live Spec, multi-view sketches, Google Patents prior-art comparisons, R&D engineering parameters, and optional Q&A into a shareable, print-ready PDF brief for a patent attorney, contract manufacturer / machine shop, or partner ([handoff-export.md](handoff-export.md)).
+
+- **Schema & persistence (`007_handoff_export.sql` + `inventit/export.py`):**
+  - Store saved per-invention handoff Q&A drafts and audience preset preferences (`export_briefs` table keyed by `(invention_id, preset)`), strictly isolated by `invention_id`.
+  - Deterministic zero-token brief assembler (`build_handoff_brief`) compiling confirmed-only `spec_entries` (excluding pending `proposed` items), non-empty sketch views from `video_assets` (`SKETCH_SHEET_SENTINEL`), `comparison_cards` (Google Patents + verified product URLs), `verdict_reports`, `assessments`, and adopted/confirmed engineering details.
+- **Grounded "Draft with Ember" Q&A assist (`inventit/export.py` + FastAPI routes):**
+  - `GET /api/inventions/{id}/export/brief`: Returns the assembled SQLite brief + saved optional Q&A answers for the chosen audience preset (`patent_attorney`, `manufacturer`, `full_dossier`).
+  - `PUT /api/inventions/{id}/export/answers`: Saves the inventor's edited optional answers (any skipped question stays blank and is omitted from print).
+  - `POST /api/inventions/{id}/export/draft`: Calls `muse-ember-1.0` on `POST /v1/responses` to draft answers for selected optional questions strictly from Confirmed Spec, prior-art forks, and R&D context—flagging personal/legal unknowns (dates, names, budgets) as `"Needs your input"` without hallucinating and logging token usage to `usage_events`.
+- **Export Modal & Print-Ready PDF Sheet (`inventit/static/`):**
+  - Topbar **`Export PDF`** trigger in the open-invention header.
+  - Audience preset selector (`Patent Attorney Disclosure`, `Manufacturer / Prototype RFQ`, `Full Invention Dossier`) with per-section checkboxes (so internal viability scores or rejected paths can be hidden when sending an RFQ).
+  - Optional Q&A form with per-field **`Draft with Ember`** and **`Pre-fill Suggestions with Ember`** actions.
+  - Dedicated print-ready brief view (`@page` + `@media print` CSS + `window.print()`) rendering vector multi-view sketches, structured spec blocks, clickable Google Patents links, and answered Q&A cleanly to PDF with zero extra Python dependencies.
+
+**Exit gate**
+- Opening **Export PDF** on a vetted invention auto-populates confirmed spec, sketches, and patent links at $0 LLM cost; skipping all optional questions exports cleanly; clicking **Draft with Ember** populates grounded technical drafts (never inventing personal dates/names) with usage logged; and **Save as PDF / Print** produces a clean multi-section PDF with internal app chrome hidden.
+
+### Phase 8 — Recording polish & hackathon submission
 
 **Target: December 2 (well ahead of 9:00 PM ET / 8:00 PM CT).**
 
@@ -168,5 +190,7 @@ Phase 5: Portfolio Relative Ranking & Cross-Invention Strategy (Dossiers → Coh
    ↓
 Phase 6: R&D Co-Engineer Workshop (Brain 3 — Closed-Loop Design & Dial-In)
    ↓
-Phase 7: Camera polish, live multi-invention run, usage trace, <=3m contest video
+Phase 7: Invention Handoff Brief & Print-Ready PDF Export (Optional Q&A + Ember Draft Assist)
+   ↓
+Phase 8: Camera polish, live multi-invention run, usage trace, <=3m contest video
 ```

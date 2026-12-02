@@ -19,6 +19,7 @@ The left rail lists **All inventions** at the top, every invention with its late
 - **Invention memory.** Local SQLite store (`sqlite-vec` + `FTS5` with Ollama `nomic-embed-text`) holding `distinction`, `rejection`, `drift_correction`, `rationale`, and `video_grounding`, plus isolated `comparison_cards` ([invention-memory.md](invention-memory.md)). Synced deterministically to `spec_entry_id` and `spec_version`.
 - **Viability investigation & rating (Brain 2).** Guided pipeline ([viability-verdict.md](viability-verdict.md)) gathering Google Patents applications via SerpApi ([patent-search.md](patent-search.md)) and `web_search` product candidates, analyzing build/market paths, trouble spots, and buyer reality, and running a two-pass scored + challenged assessment ([rating.md](rating.md)).
 - **R&D Co-Engineer Workshop (Brain 3).** Dedicated DFM, materials, and prototyping studio living in an isolated slide-out drawer ([rd-co-engineer.md](rd-co-engineer.md)). Employs automated gap triage, native `web_search`, `recall_invention`, and an "Adopt & Edit" bridge to turn low scores into confirmed specs. Conversations persist in `rd_messages`.
+- **Invention Handoff Brief & PDF Export.** Audience-aware brief builder (`Patent Attorney`, `Manufacturer / RFQ`, `Full Dossier`) compiling confirmed specs, multi-view sketches, Google Patents links, R&D specs, and optional inventor Q&A (with optional `muse-ember-1.0` drafting) into a print-ready PDF sheet ([handoff-export.md](handoff-export.md)).
 - **Usage ledger.** Logs model id, input tokens, cached tokens, output tokens, and reasoning tokens from every `muse-ember-1.0` response and computes real USD spend.
 
 ## Cache-safe packet assembly
@@ -62,4 +63,5 @@ Detailed phases and exit gates live in [implementation-plan.md](implementation-p
 4. Viability Investigation pipeline: Google Patents check, `web_search` Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It, and the two-pass Challenged Viability Score.
 5. Portfolio Relative Ranking & Macro Strategy Advisor: zero-token SQLite dossiers, neighborhood calibration, and macro portfolio chat.
 6. R&D Co-Engineer Workshop (Brain 3): slide-out engineering studio, automated gap triage, `web_search` + `recall_invention` tooling, and "Adopt & Edit" proposal bridge.
-7. Camera-ready visual polish, full multi-invention live run, usage reconciliation, and <=3-minute contest recording.
+7. Invention Handoff Brief & Print-Ready PDF Export: audience presets, confirmed-only SQLite brief assembly, optional Q&A with Ember drafting, and `@media print` Save-as-PDF sheet.
+8. Camera-ready visual polish, full multi-invention live run, usage reconciliation, and <=3-minute contest recording.

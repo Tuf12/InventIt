@@ -1,106 +1,176 @@
 # InventIt
 
-InventIt is a place to keep a list of inventions, work each one into a clear concept, and see which ideas are worth building first.
+**Turn raw notebook inventions into locked engineering specs, candid patent & market verdicts, closed-loop DFM designs, and handoff-ready briefs—without AI flattery or model drift.**
 
-An invention is something a model has never been trained on. Left alone, the model reaches for the closest thing it already understands and then answers as if that were the invention. InventIt scopes the model to one invention at a time and gives it a memory of how that work has gone, so later steps stay on the idea.
+InventIt is a local-first invention workbench and portfolio triage studio built on **Meta Muse Ember (`muse-ember-1.0`)** via the Meta Model API (`POST /v1/responses`, `POST /v1/files`, and `POST /v1/responses/input_tokens`) for the **Meta Muse Ember Hackathon**.
 
-The app runs on Muse Ember (`muse-ember-1.0`) through the Meta Model API. This repository is the build for the Meta Muse Ember Hackathon.
+### 🎬 Hackathon Demo Video
+**[▶ Watch the 3-Minute InventIt Demo on YouTube (`https://youtu.be/B8d42SeMj2c`)](https://youtu.be/B8d42SeMj2c)**
 
-## The problem
+---
 
-When a model meets an unfamiliar invention, it substitutes the nearest known product or mechanism. Patent notes, manufacturing notes, and audience notes then describe that familiar stand-in. The invention itself drops out of the work.
+## Why InventIt Exists
 
-## The approach
+Independent builders and solo inventors rarely have just one idea—they have a notebook full of them. Today, vetting those ideas forces a choice between two broken options:
 
-InventIt splits each invention's workspace into two clear stages—**`Define & Show`** (get the AI to genuinely understand what you are building) and **`Viability Verdict`** (gather real evidence and get a candid answer on whether it is worth pursuing):
+1. **Spend thousands too early** on patent searches, CAD contractors, or shop prototypes before knowing if a `$12` product already solves 95% of the problem.
+2. **Ask a standard AI chatbot**, which flatters weak ideas and suffers from **model drift**: because a true invention does not exist in training weights, a general LLM silently substitutes the nearest familiar product or patent archetype and evaluates *that* stand-in instead of what you actually designed.
 
-**Live invention spec ("What Ember understands").** A compact four-block source of truth right beside the chat: `Concept & mechanism`, `How it differs / Not this`, `Key constraints`, and `Rejected paths`. Ember proposes updates inline; only what the inventor writes or accepts becomes confirmed truth. Details live in [docs/invention-spec.md](docs/invention-spec.md).
+InventIt solves both problems:
+- It locks `muse-ember-1.0` onto **one strictly isolated invention at a time** using draw-first narrated video walkthroughs, a human-gated Live Spec, and mid-reasoning encrypted-state recall.
+- Because `muse-ember-1.0` combines native multimodal perception, reasoning, built-in `web_search`, and `$0.004/M` cached input pricing (`$0.10/M` uncached input, `$0.50/M` output), InventIt can run full multi-step patent, market, DFM, and portfolio evaluations across **an entire notebook of inventions for pennies per idea**.
 
-**Invention chat.** One continuous conversation per invention for clarifying mechanisms, seeing recall pauses, and pushing back on viability findings. Another invention has another chat.
+---
 
-**Idea video (draw first, then explain).** Instead of recording slow, messy footage while trying to draw, the inventor draws first at their own pace on optional patent-sheet views, then records a focused spoken walkthrough pointing over the finished drawings—or uploads a video. `ffmpeg` strips silence and static stretches before Ember watches the clip. There is no footage-generation service. Several low-cost models accept video—not only Ember—including [Gemini 2.5 Flash-Lite](https://aistudio.google.com/docs/models/gemini-2.5-flash-lite) and the even cheaper [Qwen3.7 Flash](https://docs.qwencloud.com/models/qwen3-7-flash). Public benchmarks are split (Qwen leads some agentic video tests; Ember leads composite reasoning and perception scores InventIt relies on). Details are in [MuseEmber.md](MuseEmber.md#low-cost-video-in-models-inventit). Haiku 5.5 and GPT-6 Luna match Ember’s list pricing yet take text, images, and PDFs only, not native video. The hackathon build stays on Ember for capability on narrated clips and later agent turns, not because video-in is unique to Ember.
+## Core Architecture & Features
 
-**Invention memory.** A per-invention store of why confirmed mechanisms stand, what branches were rejected, where the model previously drifted, and how this idea parts from familiar neighbors (`distinction`, `rejection`, `drift_correction`, `rationale`, `video_grounding`). The deterministic Identity Frame stays at the front of every turn so the prefix caches, targeted guardrails follow, and Ember can call `recall_invention` mid-reasoning on `/v1/responses` (preserving `reasoning.encrypted_content`) to pause, check this invention's store, and continue without guessing. The design is in [docs/invention-memory.md](docs/invention-memory.md).
+### 1. The Tri-Brain Closed Engineering Loop
 
-**Candid Viability Verdict.** One guided investigation checks real patent publications (Google Patents via SerpApi), searches existing market products to answer **Real Need vs. Market Bloat**, evaluates **Ease of Bringing to Market & Likely Troubles** plus **Who Actually Needs It**, and runs a two-pass **Challenged Viability Score** so the inventor gets both an honest readout and a comparable score across their list.
+Instead of a single generic chat prompt, each invention workspace coordinates three specialized `muse-ember-1.0` roles around a shared, human-gated SQLite source of truth:
 
-**R&D Co-Engineer Workshop (Brain 3).** A dedicated DFM, materials, and prototyping collaborator that slides out across views to help the inventor dial in technical gaps identified by the Viability Verdict (unspecified materials, unknown dimensions, manufacturing methods, and patent workarounds). Armed with native `web_search` and `recall_invention`, it generates comparative options with an **Adopt & Edit** bridge into the Live Spec. Details are in [docs/rd-co-engineer.md](docs/rd-co-engineer.md).
+1. **Brain 1 — The Anchor & Scribe (`Define & Show` · `inventit/chat.py`, `inventit/video_watch.py`):** Watches your narrated sketch walkthrough, asks targeted engineering questions, resists lookalike substitution via a structured `concept_lock` self-check, and stages inline proposals onto the **Live Spec**.
+2. **Brain 2 — The Skeptical Judge (`Viability Verdict` · `inventit/verdict.py`):** Audits the confirmed spec with zero optimism bias against real Google Patents publications and verified commercial products, running a two-pass **Challenged Viability Score**.
+3. **Brain 3 — The R&D Co-Engineer (`R&D Workshop Drawer` · `inventit/engineer.py`):** Triages weaknesses exposed by the Verdict (missing resin grades, tolerances, DFM tooling, or close patent claims), searches real-world engineering specs, and proposes concrete **Option Cards** that stage straight back into the Live Spec so you can re-score and watch viability climb on earned engineering changes.
 
-## What you can do
+```text
+Define & Show (Brain 1) ──► Viability Verdict (Brain 2) ──► Gap Triage & R&D Workshop (Brain 3)
+        ▲                                                                  │
+        └────────── Adopt & Confirm into Live Spec ◄───────────────────────┘
+```
 
-- Keep an invention list and open one invention at a time.
-- Sketch your idea first, then record a tight spoken walkthrough (or upload a video) so `ffmpeg` trims it and Ember proposes inline spec takeaways.
-- Lock in **What Ember Understands** inline (`Accept`, `Reject`, `Edit`) without digging through a multi-tab wiki.
-- Run a **Viability Investigation** covering patent closeness (Google Patents via SerpApi), **Real Need vs. Market Bloat** (sourced competitor URLs), **Ease of Bringing to Market & Likely Troubles**, and **Who Actually Needs It**.
-- Dial in engineering unknowns (materials, dimensions, DFM, patent design-arounds) with the **R&D Co-Engineer Workshop (Brain 3)** and adopt solutions directly into your Live Spec.
-- Get an evidence-weighted, skeptically challenged **Potential Score + Confidence** and compare ideas on your list to see which one is worth pursuing first.
+### 2. Epistemic Memory & Mid-Reasoning Encrypted Replay (Beyond Static "Story Bibles" or Basic RAG)
 
-Each step stays scoped to one invention. Details live in [docs/features.md](docs/features.md). The live spec is in [docs/invention-spec.md](docs/invention-spec.md). Invention memory is in [docs/invention-memory.md](docs/invention-memory.md). The draw-then-explain video studio is in [docs/show-the-idea.md](docs/show-the-idea.md). The guided viability investigation (Real Need vs. Market Bloat, Ease to Market & Likely Troubles, Who Needs It) is in [docs/viability-verdict.md](docs/viability-verdict.md). The R&D Co-Engineer is in [docs/rd-co-engineer.md](docs/rd-co-engineer.md). Patent search is in [docs/patent-search.md](docs/patent-search.md). Scoring and the Challenge Pass are in [docs/rating.md](docs/rating.md). Architecture is in [docs/structure.md](docs/structure.md). The build plan is in [docs/implementation-plan.md](docs/implementation-plan.md). Screen layout is in [docs/screens.md](docs/screens.md). Contest checklist is in [docs/contest.md](docs/contest.md).
+Standard apps try to stop LLM drift by stuffing a growing "story bible" into the system prompt (which busts prompt caching and mixes rejected ideas or competitor prior art with confirmed truth) or by watching visible text tokens *after* private chain-of-thought reasoning has already finished and drifted.
 
-## Hackathon boundaries
+InventIt uses a three-layer architecture on Meta's **Responses API** ([docs/invention-memory.md](docs/invention-memory.md)):
 
-These constraints come from the participant guide in [MetaEventDetails.md](MetaEventDetails.md).
+- **Byte-Stable Cache Prefix (`prompt_cache_key`):** Static Reasoning Anchor rules plus the deterministic `<invention_identity>` frame (`Confirmed` spec entries only) sit at the front of every request, hitting Meta's **25× prompt cache discount (`$0.004/M`)** across turns until `spec_version` changes.
+- **Human-Gated Contrastive Guardrails (`sqlite-vec` + `FTS5`):** Unaccepted AI guesses never enter memory. Only human `Accept`, `Edit`, `Reject`, or `Dispute` actions write per-invention records (`distinction`, `rejection`, `drift_correction`, `rationale`, `video_grounding`) at zero extra LLM cost, with superseded rationales retired automatically and a `+0.08` retrieval boost prioritizing negative boundaries (`drift_correction`, `rejection`, `distinction`).
+- **Mid-Reasoning `recall_invention` + `reasoning.encrypted_content` Replay (`inventit/adapters/ember.py`):** Every call requests `include: ["reasoning.encrypted_content"]`. When `muse-ember-1.0` hits an uncertain mechanism detail, dimension, or rejected branch *inside its private reasoning loop*, it emits `recall_invention(query, scope)` (capped at 3 recalls/turn). InventIt queries only that `invention_id`'s hybrid SQLite vault and **replays the opaque `reasoning.encrypted_content` blob alongside the tool result**, allowing Ember to resume its exact private chain of thought—and surfacing a visible **Recall Pause** pill in the UI.
 
-- The running app uses Muse Ember only. Muse Code is fine for building. Wonder and Spark are not part of the product.
-- The credit budget is $10. Spend past that and the entry is out. A spend alert only sends email. The app records the tokens each response returns, prices them at Muse Ember's rates, and warns at $8 during the contest. It does not guess the next reply in order to block a call.
-- The repository is public, the work is new, and the demo shows only what was built during the hackathon.
-- The product stays off the guide's avoid list: the invention workflow is the product. Invention memory uses a hybrid local vector + FTS5 store and mid-reasoning recall inside that workflow. A rating board is not the main feature.
+### 3. Draw-First Multi-View Sketch Studio & `ffmpeg` Walkthrough Pipeline
 
-Model notes gathered for the build:
+Recording video *while* trying to draw produces slow, hesitant footage. In **`Define & Show`** ([docs/show-the-idea.md](docs/show-the-idea.md)):
+- Sketch freely first with the microphone off across five patent-style sheet views (`Perspective`, `Front`, `Side`, `Top`, `How it moves`).
+- Click **Record explanation** to narrate and point over your finished drawings (supporting pause/resume multi-part takes), or upload an existing clip (`.mp4`, `.webm`, `.mov`, `.mkv`, `.m4v`).
+- `ffmpeg` automatically strips silence and static stretches, downscales frames, verifies preflight token size via `POST /v1/responses/input_tokens` (`<= 200K` ceiling), uploads via `POST /v1/files`, and hands the compact MP4 natively to `muse-ember-1.0` to stage grounded spec proposals.
+- *Model selection note:* Several low-cost frontier models accept native video alongside `muse-ember-1.0` (including Gemini 2.5 Flash-Lite and Qwen3.7 Flash, while Haiku 5.5 and GPT-6 Luna at similar text pricing take images/PDFs only; see [MuseEmber.md](MuseEmber.md)). InventIt standardizes on `muse-ember-1.0` end-to-end for composite perception + reasoning across narrated clips and downstream tool-calling turns.
 
-- [MuseEmber.md](MuseEmber.md)
-- [MetaModelCompare.md](MetaModelCompare.md)
-- [MetaReasoning.md](MetaReasoning.md)
+### 4. Guided 5-Step `Viability Verdict` & Skeptical Challenge Pass
 
-## Status
+Running a **Viability Investigation** executes a disciplined evidence pipeline ([docs/viability-verdict.md](docs/viability-verdict.md), [docs/rating.md](docs/rating.md)):
 
-Product specifications are locked in `docs/`. The local server baseline is under `inventit/`. The two-view workbench (`Define & Show` and `Viability Verdict`) is next up in [docs/implementation-plan.md](docs/implementation-plan.md).
+1. **Patent Closeness (`inventit/adapters/patent.py`):** Queries real patent publications on **Google Patents via SerpApi** (never hallucinated patent numbers), links directly to public Google Patents pages, analyzes exact mechanical forks against the Confirmed Spec, and records `distinction` guardrails.
+2. **Real Need vs. Market Bloat:** Uses Ember's built-in `web_search` (`web_search_call.results`) plus inventor-supplied URLs—strictly discarding any candidate without a verified URL—to separate lookalikes from true functional overlap and judge whether cheap existing gear already solves 95% of the job.
+3. **Ease of Bringing to Market & Likely Troubles:** Evaluates manufacturing complexity, realistic go-to-market routes (small batch, kit, shop partner, licensing), and concrete engineering or certification traps.
+4. **Who Actually Needs It:** Locks onto the real buyer, adoption friction, and directional pricing/demand signals from verified products.
+5. **Two-Pass Challenged Score (`0–100` Potential + Evidence Confidence):** Pass 1 scores 8 weighted criteria (leaving unsupported criteria `null` rather than guessing); Pass 2 runs an adversarial `muse-ember-1.0` **Challenge Pass** armed with `drift_correction`, `rejection`, and `unverified_assumptions` before deterministic Python math computes the final score, delta, and confidence. Any benchmark mismatch can be challenged via **Dispute** or **Discuss in Chat →**.
 
-## Run locally
+### 5. Portfolio Stack-Rank & Macro Strategy Advisor
 
-Python 3.12, FastAPI, and Uvicorn. SQLite is the database. The server binds to `127.0.0.1:8787` and is meant for one person on this machine. There is no public host yet.
+Evaluating ideas in isolation isn't enough when choosing where to spend scarce nights, weekends, and prototype dollars ([docs/portfolio-ranking.md](docs/portfolio-ranking.md)):
+- **Zero-Token SQLite Dossier Capsules:** Compiles compact (~150–200 token) briefs per vetted invention from confirmed SQLite state without reading private chat histories or mutating individual specs.
+- **Cohort & Neighborhood Calibration (`inventit/portfolio.py`):** Compares inventions head-to-head across incumbent price floors, regulatory/FCC/UL gates, patent crowding, and prototype-to-first-dollar friction (`±15` priority adjustment) in both Card Grid and **Stack-Rank Leaderboard** views.
+- **Portfolio Strategy Advisor Drawer:** Answers cross-portfolio allocation questions (*"I have $3,000 and 10 hours a week—which of my vetted ideas should I prototype first?"*) under `<1,500` input tokens per turn.
+
+### 6. Invention Handoff Brief & Pure-Python PDF Export
+
+When an idea survives the gauntlet and is ready for the real world, **Export PDF** ([docs/handoff-export.md](docs/handoff-export.md)) packages confirmed SQLite records at `$0` baseline LLM cost:
+- **Three Audience Presets + Section Toggles:** `Patent Attorney Disclosure`, `Manufacturer / Prototype RFQ`, and `Full Invention Dossier`, with checkboxes to hide internal scores or rejected paths when sharing externally.
+- **Optional Q&A + Grounded `Draft with Ember` Assist:** Synthesizes technical drafts strictly from confirmed spec, prior-art forks, and R&D decisions while explicitly marking personal/legal unknowns (dates, names, budgets) as `"Needs your input"`.
+- **Dual Export Engine (`inventit/pdf_writer.py`):** Downloads a multi-page US Letter PDF directly from a zero-dependency pure-Python PDF 1.4 writer (complete with embedded `/DCTDecode` JPEG multi-view sketches, tables, shaded callouts, and clickable `/URI` patent/competitor links) or prints cleanly via `@media print` CSS.
+
+### 7. Live Token & Dollar Usage Ledger
+
+Every `muse-ember-1.0` response—across chat, mid-reasoning `recall_invention` continuations, video watch, patent/market steps, Challenge Pass, R&D Co-Engineer turns, portfolio calibration, and export drafting—is logged in SQLite `usage_events` with exact `response_id`, `step_kind`, `input_tokens`, `cached_tokens`, `output_tokens`, and `reasoning_tokens`:
+
+```text
+cost_usd = (input_tokens - cached_tokens) * $0.10 / 1M
+         + cached_tokens                  * $0.004 / 1M
+         + output_tokens                  * $0.50 / 1M
+```
+
+*(Reasoning tokens are billed inside `output_tokens` and tracked separately for complete trace transparency.)* Through the contest window, the UI surfaces a live Usage Ledger modal and warns at `$8.00` to keep experimentation safely inside the `$10.00` hackathon credit cap.
+
+---
+
+## Running Locally
+
+### Prerequisites
+
+- **Python 3.12+**
+- **`ffmpeg` + `ffprobe`** on `PATH` (with `libx264` and `aac` for walkthrough video trimming; verified automatically at `/health`)
+- **`MODEL_API_KEY`** from the [Meta Model API](https://developer.meta.com/ai/products/meta-model-api/) (every AI call is a live `muse-ember-1.0` request; there is no mock mode)
+- **`SERPAPI_API_KEY`** *(required for Step 1 Google Patents search; create at [serpapi.com](https://serpapi.com))*
+- **Ollama with `nomic-embed-text`** *(optional, recommended for semantic `sqlite-vec` retrieval; if Ollama is offline, Invention Memory automatically degrades gracefully to `FTS5` lexical BM25 search and reports status on `/health`)*
+
+### Quickstart
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+# Edit .env and set MODEL_API_KEY=... (and SERPAPI_API_KEY=... for Google Patents checks)
+
 python -m inventit
 ```
 
-That command starts the API and serves the workbench from `inventit/static/` at `/` and `/static/*`. In development (default), it opens http://127.0.0.1:8787 in your browser and reloads when files under `inventit/` change. Do not open `index.html` as a `file://` page—the UI needs the server for `/api/*` and asset paths. Machine-readable status is http://127.0.0.1:8787/health .
+- Starts FastAPI + Uvicorn on **http://127.0.0.1:8787**, runs numbered SQLite migrations (`001`–`007`) automatically into `data/inventit.db`, and opens the workbench in your browser.
+- Do **not** open `inventit/static/index.html` directly as a `file://` URL—use `http://127.0.0.1:8787` so `/api/*` and media streaming routes resolve properly.
+- Check runtime readiness (`MODEL_API_KEY`, `SERPAPI_API_KEY`, `ffmpeg`, `sqlite-vec`, Ollama embeddings, and live token ledger) anytime at **http://127.0.0.1:8787/health** or in the in-app **Settings** panel.
 
-Product calls are live `muse-ember-1.0` requests. There is no mock mode and no test mode. Set `MODEL_API_KEY` in `.env`. If the key is missing, the app says so and does not invent a reply.
+### Low-Cost Connectivity Probe
 
-A quick access check is:
+To verify your `MODEL_API_KEY` with a single minimal-effort `muse-ember-1.0` call on `POST /v1/responses` (printing usage counts without exposing your key):
 
 ```bash
 python -m inventit.probe
 ```
 
-That probe sends one short `muse-ember-1.0` request with minimal reasoning effort. It prints usage fields and never prints the key. Missing usage fields stay unknown. With no key set, it reports cleanly that `MODEL_API_KEY` is needed.
+---
 
-## Decisions
+## Repository Layout
 
-Recorded for the first setup pass. Operator checks that this machine cannot see are listed at the end.
+```text
+inventit/
+├── __main__.py              # Entrypoint (`python -m inventit`)
+├── app.py                   # FastAPI routes, lifecycle, and API orchestration
+├── config.py                # Environment configuration & contest window settings
+├── migrate.py               # Automatic numbered SQLite migration runner
+├── store.py                 # SQLite CRUD, spec versioning, usage ledger, isolation guards
+├── memory.py                # Cache-safe Identity Frame, sqlite-vec + FTS5 hybrid recall
+├── chat.py                  # Brain 1: Define & Show chat, concept_lock, spec proposals
+├── topic_context.py         # Grounded topic evidence injection for "Discuss in Chat"
+├── video_watch.py           # Sketch sheet storage, input_tokens preflight, Ember video watch
+├── verdict.py               # Brain 2: 5-step Viability Verdict + skeptical Challenge Pass
+├── engineer.py              # Brain 3: R&D Co-Engineer triage, DFM options, Adopt & Edit
+├── portfolio.py             # Zero-token dossier capsules, cohort ranking, Strategy Advisor
+├── export.py                # Audience-tailored Handoff Brief builder & Ember Q&A draft assist
+├── pdf_writer.py            # Pure-Python PDF 1.4 generator (embedded sketches + clickable URLs)
+├── probe.py                 # Minimal live `muse-ember-1.0` connectivity & usage probe
+├── adapters/
+│   ├── ember.py             # `/v1/responses` client, `/v1/files`, encrypted reasoning replay
+│   ├── video.py             # `ffmpeg` silence/stillness trimmer & multi-part stitcher
+│   ├── patent.py            # SerpApi Google Patents adapter + per-invention safety caps
+│   └── embeddings.py        # Local Ollama `nomic-embed-text` adapter
+├── migrations/              # 001_init.sql through 007_handoff_export.sql
+└── static/                  # Vanilla HTML/CSS/JS single-page workbench (`index.html`, `app.js`, `styles.css`)
+```
 
-- **Framework.** Python 3.12, FastAPI, Uvicorn. Same language as the other local Python app on this machine, with a small install. `python -m inventit` is the run command.
-- **Database.** SQLite at `INVENTIT_DB_PATH` (default `data/inventit.db`, gitignored). Numbered SQL files in `inventit/migrations/` run once on startup and are recorded in `schema_migrations`.
-- **Hosting.** One person on this machine. No in-app login. The contest is solo and does not ask for user accounts. The Meta Model API account is the builder's key.
-- **Video.** The inventor draws first on the sketch board at their own pace, then records a spoken walkthrough pointing over the finished views (or uploads an MP4/video), and `ffmpeg` trims silence and static stretches. Ember accepts the MP4 and returns structured spec proposals and chat text. There is no footage-generation service and no video API key. `ffmpeg` is on this machine with libx264 and AAC, and `/health` reports it.
-- **Invention memory and recall.** On `/v1/responses`, a `recall_invention` tool call pauses the turn inside Ember's reasoning loop, searches this invention's local hybrid store (`sqlite-vec` + `FTS5`), replays `reasoning.encrypted_content` with the result, and resumes reasoning. Full details are in [docs/invention-memory.md](docs/invention-memory.md). Embeddings run on local Ollama `nomic-embed-text`.
-- **Viability research.** Patent closeness uses Google Patents via SerpApi. Existing-product checks (Real Need vs. Market Bloat) use Ember's built-in `web_search` plus URLs the inventor adds, with verified URLs required ([docs/viability-verdict.md](docs/viability-verdict.md)).
-- **Spend.** Each Ember response is priced from the token counts it returned: uncached input at $0.10 per million, cached input at $0.004 per million, output at $0.50 per million. Reasoning tokens are inside the output count. Through December 2, 2026 at 9:00 PM ET the app warns at $8 of that computed total, and calls still send. After the deadline the log remains and the warning is off. Going over $10 disqualifies the contest entry. The next reply is not priced before it exists.
-- **Starting state.** The list starts empty. The inventor creates the inventions. There is no seeded sample.
+---
 
-### Access check
+## Design & Specification Docs
 
-This environment has no `MODEL_API_KEY` for InventIt. The billing page, the $10 balance, the spend-limit email, and whether Muse Code draws on that same $10 are not visible from the repo. Local notes describe the $10 as Model API credits and Ember as also available inside Muse Code on a subscription. Treat coding-session Ember calls as a possible draw until the billing page shows otherwise.
+- **Product & Workflow:** [Features Overview](docs/features.md) · [Architecture & Packet Assembly](docs/structure.md) · [Screen Layout](docs/screens.md) · [Implementation Plan](docs/implementation-plan.md)
+- **Stage 1 (`Define & Show`):** [Live Invention Spec](docs/invention-spec.md) · [Invention Memory & Mid-Reasoning Recall](docs/invention-memory.md) · [Draw-Then-Explain Video Studio](docs/show-the-idea.md)
+- **Stage 2 (`Viability Verdict`):** [Viability Verdict Pipeline](docs/viability-verdict.md) · [Google Patents Search](docs/patent-search.md) · [Challenged Scoring & Confidence](docs/rating.md)
+- **Stage 3 & Output (`Engineer, Rank & Export`):** [R&D Co-Engineer Workshop (Brain 3)](docs/rd-co-engineer.md) · [Portfolio Stack-Rank & Strategy Advisor](docs/portfolio-ranking.md) · [Invention Handoff Brief & PDF Export](docs/handoff-export.md)
+- **Hackathon & Model Reference:** [Contest Checklist](docs/contest.md) · [Participant Guide](MetaEventDetails.md) · [Muse Ember Notes](MuseEmber.md) · [Model Comparison](MetaModelCompare.md) · [Meta Reasoning Reference](MetaReasoning.md)
 
-The product runs live calls only and has no mock mode.
+---
 
-One probe was attempted with a Model API key already stored for another local project. The key was not copied into this repo. Result:
+## License
 
-`PROBE_RESULT_PENDING`
+Released under the [MIT License](LICENSE).
 
-Discord join and the hackathon credit form stay on the contest checklist until someone confirms them in the account.

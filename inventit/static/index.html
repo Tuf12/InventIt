@@ -282,6 +282,11 @@
               <span>🛠️ R&D Workshop</span>
               <span class="rd-triage-badge hidden" id="rd-topbar-gap-badge">0</span>
             </button>
+
+            <!-- Phase 7: Export Handoff Brief PDF -->
+            <button type="button" class="export-topbar-btn" id="open-export-modal-btn" title="Export Invention Handoff Brief (PDF)">
+              <span>📄 Export PDF</span>
+            </button>
           </div>
         </header>
 
@@ -686,6 +691,85 @@
       </section>
     </main>
   </div>
+
+  <!-- Phase 7: Invention Handoff Brief & PDF Export Modal -->
+  <div class="export-modal-backdrop hidden" id="export-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+    <div class="export-modal" id="export-modal">
+      <header class="export-modal-head">
+        <div>
+          <div class="eyebrow">HANDOFF BRIEF &amp; PDF EXPORT</div>
+          <h2 id="export-modal-title">Export Invention Brief</h2>
+          <span class="panel-sub" id="export-modal-sub">Confirmed SQLite records · Zero unaccepted proposals</span>
+        </div>
+        <div class="export-modal-head-actions">
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="export-back-edit-btn">← Back to Edit</button>
+          <button type="button" class="btn btn-secondary btn-sm hidden" id="export-print-btn">🖨️ Print</button>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="export-download-head-btn">⬇ Download PDF</button>
+          <button type="button" class="btn-ghost" id="close-export-modal-btn" aria-label="Close export modal">✕</button>
+        </div>
+      </header>
+
+      <!-- Step 1: Configure Preset, Section Toggles, and Optional Q&A -->
+      <div class="export-modal-body" id="export-config-view">
+        <div class="export-pending-banner hidden" id="export-pending-banner" role="status"></div>
+
+        <div class="export-section-group">
+          <div class="export-group-head">
+            <span class="export-group-label">1. CHOOSE AUDIENCE PRESET</span>
+            <span class="export-save-indicator" id="export-save-indicator">Ready</span>
+          </div>
+          <div class="export-preset-grid" id="export-preset-grid">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <div class="export-section-group">
+          <div class="export-group-head">
+            <span class="export-group-label">2. SECTIONS TO INCLUDE</span>
+            <span class="export-group-hint">Toggle off internal scores or rejected paths before sharing externally</span>
+          </div>
+          <div class="export-toggles-grid" id="export-toggles-grid">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <div class="export-section-group">
+          <div class="export-group-head">
+            <div>
+              <span class="export-group-label">3. OPTIONAL HANDOFF Q&amp;A</span>
+              <span class="export-group-hint">Skip any question you don't need—blank fields are omitted cleanly from the PDF.</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="export-prefill-ember-btn" title="Have Muse Ember draft grounded suggestions for technical/IP questions">
+              ✨ Pre-fill Suggestions with Ember
+            </button>
+          </div>
+          <div class="export-qa-list" id="export-qa-list">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 2: Live Print-Ready Brief Preview -->
+      <div class="export-preview-scroll hidden" id="export-preview-view">
+        <div class="export-preview-note">
+          Review your formatted brief below. Click <strong>⬇ Download PDF</strong> to save the <code>.pdf</code> file directly to your device, or <strong>🖨️ Print</strong> to send to a printer.
+        </div>
+        <div class="handoff-sheet-frame" id="export-preview-stage"></div>
+      </div>
+
+      <footer class="export-modal-foot" id="export-modal-foot">
+        <div class="export-foot-status" id="export-foot-status">Assembled from confirmed SQLite data ($0 LLM cost unless using Ember draft)</div>
+        <div class="export-foot-actions">
+          <button type="button" class="btn btn-secondary" id="export-cancel-btn">Close</button>
+          <button type="button" class="btn btn-secondary" id="export-preview-btn">Preview Brief</button>
+          <button type="button" class="btn btn-primary" id="export-download-btn">⬇ Download PDF</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Dedicated full-page print container (visible only in @media print) -->
+  <div id="handoff-print-sheet" class="handoff-print-sheet" aria-hidden="true"></div>
 
   <script src="/static/app.js" defer></script>
 </body>

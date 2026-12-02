@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -31,6 +31,12 @@ from inventit.engineer import (
     get_invention_rd_triage,
     list_rd_messages,
     run_rd_chat_turn,
+)
+from inventit.export import (
+    build_handoff_brief,
+    draft_handoff_answers_with_ember,
+    export_handoff_pdf_bytes,
+    save_handoff_answers,
 )
 from inventit.memory import build_identity_frame, list_invention_memories
 from inventit.migrate import applied_versions, connect
@@ -211,6 +217,27 @@ class RDAdoptPayload(BaseModel):
     custom_text: str | None = Field(default=None, max_length=2000)
     custom_reason: str | None = Field(default=None, max_length=1000)
     target_block: str | None = Field(default=None, max_length=64)
+
+
+class ExportAnswersPayload(BaseModel):
+    preset: str = Field(default="patent_attorney", max_length=32)
+    sections: dict[str, bool] = Field(default_factory=dict)
+    answers: dict[str, str] = Field(default_factory=dict)
+
+
+class ExportDraftPayload(BaseModel):
+    preset: str = Field(default="patent_attorney", max_length=32)
+    question_keys: list[str] = Field(default_factory=list, max_length=12)
+    existing_answers: dict[str, str] = Field(default_factory=dict)
+    sections: dict[str, bool] | None = None
+    reasoning_effort: str = Field(default="low", max_length=16)
+
+
+class ExportPdfPayload(BaseModel):
+    preset: str = Field(default="patent_attorney", max_length=32)
+    sections: dict[str, bool] | None = None
+    answers: dict[str, str] | None = None
+    sketch_images: dict[str, str] = Field(default_factory=dict)
 
 
 # --- Routes ---
@@ -803,6 +830,101 @@ def api_dispute_criterion(
         )
         res["detail"] = _with_patent_usage(db, cfg, res["detail"], invention_id)
         return res
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/inventions/{invention_id}/export/brief")
+def api_get_handoff_brief(
+    invention_id: str,
+    request: Request,
+    preset: str = "patent_attorney",
+) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    try:
+        return {"brief": build_handoff_brief(db, invention_id, preset=preset)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.put("/api/inventions/{invention_id}/export/answers")
+def api_save_handoff_answers(
+    invention_id: str,
+    payload: ExportAnswersPayload,
+    request: Request,
+) -> dict[str, Any]:
+    _, db = _get_ctx(request)
+    try:
+        brief = save_handoff_answers(
+            db,
+            invention_id,
+            preset=payload.preset,
+            sections=payload.sections,
+            answers=payload.answers,
+        )
+        return {"brief": brief}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/inventions/{invention_id}/export/draft")
+def api_draft_handoff_answers(
+    invention_id: str,
+    payload: ExportDraftPayload,
+    request: Request,
+) -> dict[str, Any]:
+    cfg, db = _get_ctx(request)
+    try:
+        return draft_handoff_answers_with_ember(
+            db,
+            cfg,
+            invention_id=invention_id,
+            preset=payload.preset,
+            question_keys=payload.question_keys,
+            existing_answers=payload.existing_answers,
+            sections=payload.sections,
+            reasoning_effort=payload.reasoning_effort,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmberKeyMissingError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except EmberCallError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/inventions/{invention_id}/export/pdf")
+def api_export_handoff_pdf(
+    invention_id: str,
+    payload: ExportPdfPayload,
+    request: Request,
+) -> Response:
+    _, db = _get_ctx(request)
+    try:
+        pdf_bytes, filename = export_handoff_pdf_bytes(
+            db,
+            invention_id,
+            preset=payload.preset,
+            sections=payload.sections,
+            answers=payload.answers,
+            sketch_images=payload.sketch_images,
+        )
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

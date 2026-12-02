@@ -101,6 +101,16 @@ The R&D Workshop Drawer slides out from the right over both **`Define & Show`** 
 
 ---
 
+## Export Handoff Brief Modal (`Export PDF`)
+
+Accessible from the open-invention topbar on both **`Define & Show`** and **`Viability Verdict`** ([handoff-export.md](handoff-export.md)):
+
+- **Audience Preset & Toggles:** Switch between **Patent Attorney Disclosure**, **Manufacturer / Prototype RFQ**, and **Full Invention Dossier**, with checkboxes for each section (Sketches, Confirmed Spec, Rejected Paths, Prior Art Patents, R&D / DFM Notes, Viability Score).
+- **Optional Handoff Q&A:** Short audience-tailored questions (all optional—blank fields are omitted from the export) with **`Draft with Ember`** buttons to synthesize grounded candidate answers from confirmed project facts.
+- **Print-Ready Brief Preview:** Opens a clean formatted sheet (`#handoff-print-sheet`) displaying vector sketches, confirmed spec blocks, clickable Google Patents links, and answered Q&A, with **`Save as PDF / Print`** (`window.print()`).
+
+---
+
 ## Settings
 
 Settings covers connections and spend for the whole app:

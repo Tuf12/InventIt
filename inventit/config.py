@@ -8,7 +8,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODEL_ID = "muse-ember-1.0"
-META_BASE_URL = "http://127.0.0.1:47321/v1"
+META_BASE_URL = "https://api.meta.ai/v1"
 OLLAMA_BASE_URL = "http://127.0.0.1:11434"
 EMBEDDING_MODEL = "nomic-embed-text:latest"
 

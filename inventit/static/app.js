@@ -135,6 +135,16 @@
     rdAdoptingOptionId: null,
     rdToast: null,
     highlightedSpecEntryId: null,
+    // Phase 7: Invention Handoff Brief & PDF Export
+    exportModalOpen: false,
+    exportMode: "edit", // "edit" | "preview"
+    exportPreset: "patent_attorney",
+    exportBrief: null,
+    exportSections: {},
+    exportAnswers: {},
+    exportDraftingKey: null, // null | "__all__" | question_key
+    exportSaveStatus: "Ready",
+    exportSaveTimer: null,
   };
 
   const studio = {
@@ -260,6 +270,7 @@
           state.rdActiveGapFocus = null;
           state.rdToast = null;
           state.highlightedSpecEntryId = null;
+          closeExportModal();
           state.activeDetail = await apiFetch(`/api/inventions/${encodeURIComponent(invId)}`);
           loadStudioForDetail(state.activeDetail);
           fetchRDTriage(invId);
@@ -282,6 +293,7 @@
 
     stopActiveRecordingCleanup(true);
     closeRDDrawer();
+    closeExportModal();
     state.screen = "list";
     state.activeInventionId = null;
     renderAll();
@@ -4094,6 +4106,729 @@
     }
   }
 
+  // --- Phase 7: Invention Handoff Brief & PDF Export ---
+
+  function closeExportModal() {
+    if (state.exportSaveTimer) {
+      clearTimeout(state.exportSaveTimer);
+      state.exportSaveTimer = null;
+    }
+    state.exportModalOpen = false;
+    state.exportMode = "edit";
+    state.exportDraftingKey = null;
+    const backdrop = $("export-modal-backdrop");
+    if (backdrop) backdrop.classList.add("hidden");
+  }
+
+  async function openExportModal(presetOverride) {
+    if (!state.activeInventionId) return;
+    clearError();
+    state.exportModalOpen = true;
+    state.exportMode = "edit";
+    state.exportDraftingKey = null;
+    const preset = presetOverride || state.exportPreset || "patent_attorney";
+    state.exportPreset = preset;
+    state.exportSaveStatus = "Loading brief…";
+
+    const backdrop = $("export-modal-backdrop");
+    if (backdrop) backdrop.classList.remove("hidden");
+
+    try {
+      const res = await apiFetch(
+        `/api/inventions/${encodeURIComponent(state.activeInventionId)}/export/brief?preset=${encodeURIComponent(preset)}`
+      );
+      applyLoadedExportBrief(res.brief);
+      state.exportSaveStatus = res.brief && res.brief.saved_updated_at ? "Saved" : "Ready";
+    } catch (err) {
+      showError(err.message);
+      state.exportSaveStatus = "Load failed";
+    }
+    renderExportModal();
+  }
+
+  function applyLoadedExportBrief(brief) {
+    if (!brief) return;
+    state.exportBrief = brief;
+    state.exportPreset = brief.preset || "patent_attorney";
+    state.exportSections = { ...(brief.sections || {}) };
+    state.exportAnswers = { ...(brief.answers || {}) };
+  }
+
+  async function saveExportAnswersNow() {
+    if (!state.activeInventionId || !state.exportBrief) return;
+    if (state.exportSaveTimer) {
+      clearTimeout(state.exportSaveTimer);
+      state.exportSaveTimer = null;
+    }
+    state.exportSaveStatus = "Saving…";
+    const ind = $("export-save-indicator");
+    if (ind) ind.textContent = "Saving…";
+    try {
+      const res = await apiFetch(
+        `/api/inventions/${encodeURIComponent(state.activeInventionId)}/export/answers`,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            preset: state.exportPreset,
+            sections: state.exportSections,
+            answers: state.exportAnswers,
+          }),
+        }
+      );
+      if (res && res.brief) {
+        state.exportBrief = res.brief;
+      }
+      state.exportSaveStatus = "Saved";
+      if (ind) ind.textContent = "Saved";
+    } catch (err) {
+      state.exportSaveStatus = "Save failed";
+      if (ind) ind.textContent = "Save failed";
+      showError(err.message);
+    }
+  }
+
+  function scheduleSaveExportAnswers() {
+    state.exportSaveStatus = "Unsaved edits…";
+    const ind = $("export-save-indicator");
+    if (ind) ind.textContent = "Saving…";
+    if (state.exportSaveTimer) clearTimeout(state.exportSaveTimer);
+    state.exportSaveTimer = setTimeout(() => {
+      saveExportAnswersNow();
+    }, 450);
+  }
+
+  async function switchExportPreset(nextPreset) {
+    if (!nextPreset || nextPreset === state.exportPreset) return;
+    if (state.exportSaveTimer) {
+      await saveExportAnswersNow();
+    }
+    await openExportModal(nextPreset);
+  }
+
+  async function draftExportAnswers(questionKeys) {
+    if (!state.activeInventionId || state.exportDraftingKey) return;
+    clearError();
+    const isAll = !Array.isArray(questionKeys) || questionKeys.length === 0;
+    state.exportDraftingKey = isAll ? "__all__" : questionKeys[0];
+    state.exportSaveStatus = "Drafting with Muse Ember…";
+    renderExportModal();
+
+    try {
+      const res = await apiFetch(
+        `/api/inventions/${encodeURIComponent(state.activeInventionId)}/export/draft`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            preset: state.exportPreset,
+            question_keys: isAll ? [] : questionKeys,
+            existing_answers: state.exportAnswers,
+            sections: state.exportSections,
+            reasoning_effort: "low",
+          }),
+        }
+      );
+      if (res && res.brief) {
+        applyLoadedExportBrief(res.brief);
+      }
+      if (res && res.usage) {
+        state.usage = res.usage;
+        renderSpendAndRail();
+      }
+      state.exportSaveStatus = "Ember draft saved (editable)";
+    } catch (err) {
+      showError(err.message);
+      state.exportSaveStatus = "Draft failed";
+    } finally {
+      state.exportDraftingKey = null;
+      renderExportModal();
+    }
+  }
+
+  function renderSketchViewToDataUrl(viewKey, strokes, invTitle, mimeType = "image/png") {
+    const off = document.createElement("canvas");
+    off.width = 960;
+    off.height = 540;
+    const ctx = off.getContext("2d");
+    const W = off.width;
+    const H = off.height;
+
+    ctx.fillStyle = "#fdfcf8";
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.strokeStyle = "#f0ede3";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 32; x < W; x += 32) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+    }
+    for (let y = 32; y < H; y += 32) {
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+    }
+    ctx.stroke();
+
+    const viewMeta = SHEET_VIEWS.find((v) => v.key === viewKey) || { banner: viewKey.toUpperCase() };
+    ctx.fillStyle = "rgba(245, 243, 236, 0.92)";
+    ctx.fillRect(14, 12, Math.min(W - 28, 520), 28);
+    ctx.strokeStyle = "#dedbd0";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(14, 12, Math.min(W - 28, 520), 28);
+    ctx.fillStyle = "#49534e";
+    ctx.font = "700 12px Inter, ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText(`${viewMeta.banner}  ·  ${String(invTitle || "Invention").slice(0, 48)}`, 24, 30);
+
+    for (const s of strokes || []) {
+      drawSingleStroke(ctx, s);
+    }
+    return mimeType === "image/jpeg" ? off.toDataURL("image/jpeg", 0.92) : off.toDataURL("image/png");
+  }
+
+  function formatBriefDate(isoStr) {
+    if (!isoStr) return new Date().toLocaleDateString();
+    try {
+      return new Date(isoStr).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+    } catch (_) {
+      return String(isoStr).slice(0, 10);
+    }
+  }
+
+  function buildHandoffSheetHtml(brief) {
+    if (!brief) return "";
+    const inv = brief.invention || {};
+    const meta = brief.preset_meta || {};
+    const sec = state.exportSections || brief.sections || {};
+    const data = brief.data || {};
+    const conf = data.confirmed_spec || {};
+    const rejected = data.rejected_paths || [];
+    const sketches = data.sketches || {};
+    const patents = data.patents || [];
+    const products = data.products || [];
+    const reports = data.verdict_reports || {};
+    const assessment = data.latest_assessment || null;
+    const rd = data.rd_highlights || {};
+    const questions = brief.questions || [];
+    const answers = state.exportAnswers || brief.answers || {};
+
+    const chunks = [];
+    chunks.push(`<div class="brief-doc">`);
+    chunks.push(`
+      <header class="brief-header">
+        <div>
+          <div class="brief-eyebrow">INVENTION HANDOFF BRIEF · ${escapeHtml(meta.label || "Brief")}</div>
+          <h1 class="brief-title">${escapeHtml(inv.name || "Untitled Invention")}</h1>
+          <p class="brief-starter">${escapeHtml(inv.starter_sentence || "")}</p>
+        </div>
+        <div class="brief-meta-col">
+          <div><strong>Spec Version:</strong> v${escapeHtml(inv.spec_version || 1)}</div>
+          <div><strong>Audience:</strong> ${escapeHtml(meta.short_label || "")}</div>
+          <div><strong>Exported:</strong> ${escapeHtml(formatBriefDate(brief.generated_at))}</div>
+        </div>
+      </header>
+    `);
+
+    // 1. Visual Diagrams
+    const nonEmptyViews = sketches.non_empty_views || [];
+    if (sec.sketches && nonEmptyViews.length > 0) {
+      const viewCards = nonEmptyViews
+        .map((vkey) => {
+          const strokes = (sketches.views && sketches.views[vkey]) || [];
+          const dataUrl = renderSketchViewToDataUrl(vkey, strokes, inv.name);
+          const vMeta = SHEET_VIEWS.find((v) => v.key === vkey);
+          return `
+            <div class="brief-sketch-card">
+              <div class="brief-sketch-label">${escapeHtml(vMeta ? vMeta.label : vkey)}</div>
+              <img class="brief-sketch-img" src="${dataUrl}" alt="${escapeHtml(vkey)} sketch">
+            </div>
+          `;
+        })
+        .join("");
+      chunks.push(`
+        <section class="brief-section">
+          <h3 class="brief-section-title">Visual Diagrams</h3>
+          <div class="brief-sketch-grid">${viewCards}</div>
+        </section>
+      `);
+    }
+
+    // 2. Confirmed Spec
+    if (sec.confirmed_spec) {
+      const blocks = [
+        { key: "concept_mechanism", title: "Concept & Mechanism" },
+        { key: "how_it_differs", title: "How It Differs / Not This" },
+        { key: "key_constraints", title: "Key Constraints & Guardrails" },
+      ];
+      const blockHtml = blocks
+        .map((b) => {
+          const items = conf[b.key] || [];
+          if (items.length === 0) return "";
+          const lis = items
+            .map((item) => {
+              const reason = item.reason ? ` <span class="brief-reason">— ${escapeHtml(item.reason)}</span>` : "";
+              return `<li>${escapeHtml(item.text)}${reason}</li>`;
+            })
+            .join("");
+          return `
+            <div class="brief-spec-block">
+              <h4>${escapeHtml(b.title)}</h4>
+              <ul class="brief-list">${lis}</ul>
+            </div>
+          `;
+        })
+        .filter(Boolean)
+        .join("");
+      if (blockHtml) {
+        chunks.push(`
+          <section class="brief-section">
+            <h3 class="brief-section-title">Confirmed Invention Specification</h3>
+            ${blockHtml}
+          </section>
+        `);
+      }
+    }
+
+    // 3. Rejected Paths
+    if (sec.rejected_paths && rejected.length > 0) {
+      const lis = rejected
+        .map((item) => {
+          const reason = item.reason ? ` <span class="brief-reason">(Why ruled out: ${escapeHtml(item.reason)})</span>` : "";
+          return `<li>${escapeHtml(item.text)}${reason}</li>`;
+        })
+        .join("");
+      chunks.push(`
+        <section class="brief-section">
+          <h3 class="brief-section-title">Ruled-Out Paths &amp; Alternative Boundaries</h3>
+          <ul class="brief-list">${lis}</ul>
+        </section>
+      `);
+    }
+
+    // 4. Prior Art Patents
+    if (sec.patents && patents.length > 0) {
+      const patentCards = patents
+        .map((p) => {
+          const ev = p.evidence || {};
+          const pub = p.external_id_or_url || "";
+          const url = ev.patent_url || (pub ? `https://patents.google.com/patent/${encodeURIComponent(pub)}/en` : "");
+          const closeness = ev.closeness ? String(ev.closeness).toUpperCase() : "CHECKED";
+          return `
+            <div class="brief-card">
+              <div class="brief-card-head">
+                <span class="brief-card-title">${escapeHtml(pub)} · ${escapeHtml(p.title || "")}</span>
+                <span class="brief-card-tag">${escapeHtml(closeness)}</span>
+              </div>
+              ${p.shared_function ? `<div><strong>Overlap:</strong> ${escapeHtml(p.shared_function)}</div>` : ""}
+              ${p.how_invention_differs ? `<div><strong>Mechanical Fork / Difference:</strong> ${escapeHtml(p.how_invention_differs)}</div>` : ""}
+              ${url ? `<a class="brief-link" href="${escapeHtml(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>` : ""}
+            </div>
+          `;
+        })
+        .join("");
+      chunks.push(`
+        <section class="brief-section">
+          <h3 class="brief-section-title">Prior Art Patents (Google Patents)</h3>
+          ${patentCards}
+        </section>
+      `);
+    }
+
+    // 5. Engineering, Materials & DFM Notes
+    const easeRep = reports.ease_and_troubles;
+    const easePayload = easeRep && easeRep.status === "succeeded" ? easeRep.payload || {} : null;
+    const adoptedOpts = rd.adopted_options || [];
+    if (sec.engineering && (easePayload || adoptedOpts.length > 0)) {
+      const engParts = [];
+      if (adoptedOpts.length > 0) {
+        engParts.push(
+          adoptedOpts
+            .map((opt) => {
+              const bits = [
+                opt.materials && opt.materials !== "N/A" ? `<strong>Materials:</strong> ${escapeHtml(opt.materials)}` : "",
+                opt.dimensions && opt.dimensions !== "N/A" ? `<strong>Dimensions:</strong> ${escapeHtml(opt.dimensions)}` : "",
+                opt.dfm_process && opt.dfm_process !== "N/A" ? `<strong>DFM / Process:</strong> ${escapeHtml(opt.dfm_process)}` : "",
+                opt.unit_cost_estimate && opt.unit_cost_estimate !== "N/A" ? `<strong>Cost Est.:</strong> ${escapeHtml(opt.unit_cost_estimate)}` : "",
+                opt.patent_avoidance && opt.patent_avoidance !== "N/A" ? `<strong>Patent Avoidance:</strong> ${escapeHtml(opt.patent_avoidance)}` : "",
+              ].filter(Boolean);
+              return `
+                <div class="brief-card">
+                  <div class="brief-card-head">
+                    <span class="brief-card-title">${escapeHtml(opt.title)}</span>
+                    <span class="brief-card-tag">Adopted R&amp;D Spec</span>
+                  </div>
+                  ${opt.summary ? `<div style="margin-bottom:4px">${escapeHtml(opt.summary)}</div>` : ""}
+                  ${bits.length ? `<div>${bits.join(" · ")}</div>` : ""}
+                </div>
+              `;
+            })
+            .join("")
+        );
+      }
+      if (easePayload) {
+        const diff = easePayload.difficulty_level ? `Build Difficulty: ${easePayload.difficulty_level}` : "";
+        const prose = easePayload.build_and_manufacturing || easeRep.summary_text || "";
+        const troubles = Array.isArray(easePayload.likely_troubles) ? easePayload.likely_troubles : [];
+        const troubleList = troubles
+          .slice(0, 5)
+          .map((t) => `<li><strong>${escapeHtml(t.title || "Trap")}:</strong> ${escapeHtml(t.detail || "")}</li>`)
+          .join("");
+        engParts.push(`
+          <div class="brief-card">
+            <div class="brief-card-head">
+              <span class="brief-card-title">Manufacturing &amp; Build Considerations</span>
+              ${diff ? `<span class="brief-card-tag">${escapeHtml(diff)}</span>` : ""}
+            </div>
+            ${prose ? `<div style="margin-bottom:6px">${escapeHtml(prose)}</div>` : ""}
+            ${troubleList ? `<ul class="brief-list">${troubleList}</ul>` : ""}
+          </div>
+        `);
+      }
+      chunks.push(`
+        <section class="brief-section">
+          <h3 class="brief-section-title">Engineering, Materials &amp; DFM Notes</h3>
+          ${engParts.join("")}
+        </section>
+      `);
+    }
+
+    // 6. Verified Competitor Products
+    if (sec.competitors && products.length > 0) {
+      const prodHtml = products
+        .map((c) => {
+          const ev = c.evidence || {};
+          const price = ev.price_signal && ev.price_signal !== "unknown" ? ev.price_signal : "";
+          return `
+            <div class="brief-card">
+              <div class="brief-card-head">
+                <span class="brief-card-title">${escapeHtml(c.title || c.external_id_or_url)}</span>
+                ${price ? `<span class="brief-card-tag">${escapeHtml(price)}</span>` : ""}
+              </div>
+              ${c.shared_function ? `<div><strong>Overlap:</strong> ${escapeHtml(c.shared_function)}</div>` : ""}
+              ${c.how_invention_differs ? `<div><strong>Differentiation:</strong> ${escapeHtml(c.how_invention_differs)}</div>` : ""}
+              <a class="brief-link" href="${escapeHtml(c.external_id_or_url)}" target="_blank" rel="noopener">${escapeHtml(c.external_id_or_url)}</a>
+            </div>
+          `;
+        })
+        .join("");
+      chunks.push(`
+        <section class="brief-section">
+          <h3 class="brief-section-title">Verified Market &amp; Competitor References</h3>
+          ${prodHtml}
+        </section>
+      `);
+    }
+
+    // 7. Internal Viability Score & Risk Critique
+    if (sec.viability_score && assessment) {
+      const pScore = assessment.potential_score == null ? "—" : Number(assessment.potential_score).toFixed(1);
+      const confPct = `${Math.round(Number(assessment.confidence || 0) * 100)}%${assessment.is_preliminary ? " (Preliminary)" : ""}`;
+      const rows = (assessment.criteria_list || [])
+        .map((c) => {
+          const sc = c.score == null ? "Unscored" : `${Number(c.score).toFixed(1)} / 10`;
+          return `
+            <tr>
+              <td><strong>${escapeHtml(c.label)}</strong> (${c.weight}%)</td>
+              <td>${escapeHtml(sc)}</td>
+              <td>${escapeHtml(c.rationale || "—")}</td>
+            </tr>
+          `;
+        })
+        .join("");
+      chunks.push(`
+        <section class="brief-section">
+          <h3 class="brief-section-title">Internal Viability Assessment</h3>
+          <div class="brief-score-row">
+            <div class="brief-kpi"><span class="brief-kpi-label">Potential Score</span><span class="brief-kpi-val">${escapeHtml(pScore)} / 100</span></div>
+            <div class="brief-kpi"><span class="brief-kpi-label">Evidence Confidence</span><span class="brief-kpi-val">${escapeHtml(confPct)}</span></div>
+            <div class="brief-kpi"><span class="brief-kpi-label">Verdict</span><span class="brief-kpi-val">${escapeHtml(assessment.verdict_label || "Evaluated")}</span></div>
+          </div>
+          ${assessment.strongest_attribute ? `<p><strong>Strongest Advantage:</strong> ${escapeHtml(assessment.strongest_attribute)}</p>` : ""}
+          ${assessment.biggest_risk ? `<p><strong>Biggest Risk:</strong> ${escapeHtml(assessment.biggest_risk)}</p>` : ""}
+          ${assessment.critical_unknown ? `<p><strong>Critical Unknown:</strong> ${escapeHtml(assessment.critical_unknown)}</p>` : ""}
+          <table class="brief-criteria-table">
+            <thead><tr><th>Criterion</th><th>Score</th><th>Rationale</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </section>
+      `);
+    }
+
+    // 8. Optional Handoff Q&A (only answered items render)
+    if (sec.qa) {
+      const qaItems = questions
+        .map((q) => {
+          const ans = String(answers[q.key] || "").trim();
+          if (!ans) return "";
+          return `
+            <div class="brief-qa-item">
+              <div class="brief-qa-q">${escapeHtml(q.label)}</div>
+              <div class="brief-qa-a">${escapeHtml(ans)}</div>
+            </div>
+          `;
+        })
+        .filter(Boolean)
+        .join("");
+      if (qaItems) {
+        chunks.push(`
+          <section class="brief-section">
+            <h3 class="brief-section-title">Inventor Handoff Notes &amp; Q&amp;A</h3>
+            ${qaItems}
+          </section>
+        `);
+      }
+    }
+
+    chunks.push(`
+      <footer class="brief-footer-note">
+        <span>Generated by InventIt · Confirmed-spec source of truth</span>
+        <span>${escapeHtml(inv.name || "")} · Spec v${escapeHtml(inv.spec_version || 1)}</span>
+      </footer>
+    `);
+    chunks.push(`</div>`);
+    return chunks.join("");
+  }
+
+  function renderExportModal() {
+    if (!state.exportModalOpen) return;
+    const brief = state.exportBrief;
+    const configView = $("export-config-view");
+    const previewView = $("export-preview-view");
+    const backBtn = $("export-back-edit-btn");
+    const printBtn = $("export-print-btn");
+    const downloadHeadBtn = $("export-download-head-btn");
+    const previewBtn = $("export-preview-btn");
+    const downloadFootBtn = $("export-download-btn");
+    const modalSub = $("export-modal-sub");
+    const footStatus = $("export-foot-status");
+
+    const isPreview = state.exportMode === "preview";
+    if (configView) configView.classList.toggle("hidden", isPreview);
+    if (previewView) previewView.classList.toggle("hidden", !isPreview);
+    if (backBtn) backBtn.classList.toggle("hidden", !isPreview);
+    if (printBtn) printBtn.classList.toggle("hidden", !isPreview);
+    if (downloadHeadBtn) downloadHeadBtn.classList.toggle("hidden", !isPreview);
+    if (previewBtn) previewBtn.classList.toggle("hidden", isPreview);
+    if (downloadFootBtn) downloadFootBtn.disabled = !brief;
+
+    if (!brief) return;
+
+    const inv = brief.invention || {};
+    if (modalSub) {
+      modalSub.textContent = `${inv.name || "Invention"} · Confirmed Spec v${inv.spec_version || 1} · Strictly isolated`;
+    }
+
+    const pendingBanner = $("export-pending-banner");
+    if (pendingBanner) {
+      const cnt = Number(brief.pending_proposal_count || 0);
+      if (cnt > 0) {
+        pendingBanner.classList.remove("hidden");
+        pendingBanner.innerHTML = `<strong>Note:</strong> You have <strong>${cnt} unaccepted proposed spec item${cnt === 1 ? "" : "s"}</strong> in <em>Define &amp; Show</em>. Pending proposals are excluded from exports so unverified drafts are never sent out.`;
+      } else {
+        pendingBanner.classList.add("hidden");
+      }
+    }
+
+    const ind = $("export-save-indicator");
+    if (ind) ind.textContent = state.exportSaveStatus || "Ready";
+
+    const emberOk = Boolean(state.runtime && state.runtime.ember && state.runtime.ember.api_key_configured);
+    const prefillBtn = $("export-prefill-ember-btn");
+    if (prefillBtn) {
+      prefillBtn.disabled = Boolean(state.exportDraftingKey) || !emberOk;
+      prefillBtn.textContent =
+        state.exportDraftingKey === "__all__"
+          ? "Drafting with Ember…"
+          : emberOk
+          ? "✨ Pre-fill Suggestions with Ember"
+          : "✨ Pre-fill (MODEL_API_KEY missing)";
+    }
+
+    // Presets
+    const presetGrid = $("export-preset-grid");
+    if (presetGrid) {
+      presetGrid.innerHTML = (brief.available_presets || [])
+        .map((p) => {
+          const active = p.key === state.exportPreset ? " active" : "";
+          return `
+            <button type="button" class="export-preset-card${active}" data-export-preset="${escapeHtml(p.key)}">
+              <span class="export-preset-title">${escapeHtml(p.label)}</span>
+              <span class="export-preset-aud">${escapeHtml(p.audience)}</span>
+              <span class="export-preset-desc">${escapeHtml(p.summary)}</span>
+            </button>
+          `;
+        })
+        .join("");
+    }
+
+    // Section toggles
+    const togglesGrid = $("export-toggles-grid");
+    if (togglesGrid) {
+      togglesGrid.innerHTML = (brief.section_definitions || [])
+        .map((s) => {
+          const checked = state.exportSections[s.key] ? " checked" : "";
+          return `
+            <label class="export-toggle-item">
+              <input type="checkbox" data-export-section="${escapeHtml(s.key)}"${checked}>
+              <span>
+                <span class="export-toggle-title">${escapeHtml(s.label)}</span>
+                <span class="export-toggle-desc">${escapeHtml(s.description)}</span>
+              </span>
+            </label>
+          `;
+        })
+        .join("");
+    }
+
+    // Optional Q&A
+    const qaList = $("export-qa-list");
+    if (qaList) {
+      qaList.innerHTML = (brief.questions || [])
+        .map((q) => {
+          const val = state.exportAnswers[q.key] || "";
+          const draftingThis = state.exportDraftingKey === q.key || state.exportDraftingKey === "__all__";
+          const draftBtn = q.ember_draftable
+            ? `<button type="button" class="export-draft-btn" data-export-draft="${escapeHtml(q.key)}" ${
+                state.exportDraftingKey || !emberOk ? "disabled" : ""
+              }>${draftingThis ? "Drafting…" : "✨ Draft with Ember"}</button>`
+            : "";
+          return `
+            <div class="export-qa-card">
+              <div class="export-qa-head">
+                <label class="export-qa-label" for="export-qa-${escapeHtml(q.key)}">${escapeHtml(q.label)}</label>
+                ${draftBtn}
+              </div>
+              <div class="export-qa-hint">${escapeHtml(q.hint || "")}</div>
+              <textarea
+                id="export-qa-${escapeHtml(q.key)}"
+                class="export-qa-textarea"
+                data-export-answer="${escapeHtml(q.key)}"
+                rows="${Number(q.rows) || 2}"
+                maxlength="4000"
+                placeholder="${escapeHtml(q.placeholder || "")}"
+              >${escapeHtml(val)}</textarea>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    if (isPreview) {
+      const sheetHtml = buildHandoffSheetHtml(brief);
+      const stage = $("export-preview-stage");
+      const printTarget = $("handoff-print-sheet");
+      if (stage) stage.innerHTML = sheetHtml;
+      if (printTarget) printTarget.innerHTML = sheetHtml;
+      if (footStatus) {
+        footStatus.textContent = "Preview ready — click Download PDF to save to your device.";
+      }
+    } else if (footStatus) {
+      footStatus.textContent = "Assembled from confirmed SQLite data ($0 LLM cost unless using Ember draft)";
+    }
+  }
+
+  async function downloadPdfExport() {
+    if (!state.activeInventionId || !state.exportBrief) return;
+    clearError();
+    if (state.exportSaveTimer) {
+      clearTimeout(state.exportSaveTimer);
+      state.exportSaveTimer = null;
+    }
+
+    const downloadBtn = $("export-download-btn");
+    const downloadHeadBtn = $("export-download-head-btn");
+    const footStatus = $("export-foot-status");
+    if (downloadBtn) {
+      downloadBtn.disabled = true;
+      downloadBtn.textContent = "Generating PDF…";
+    }
+    if (downloadHeadBtn) {
+      downloadHeadBtn.disabled = true;
+      downloadHeadBtn.textContent = "Generating PDF…";
+    }
+    if (footStatus) footStatus.textContent = "Building PDF file…";
+
+    try {
+      const brief = state.exportBrief;
+      const inv = brief.invention || {};
+      const sketches = (brief.data && brief.data.sketches) || {};
+      const nonEmptyViews = sketches.non_empty_views || [];
+      const sketchImages = {};
+      if (state.exportSections && state.exportSections.sketches) {
+        for (const vkey of nonEmptyViews) {
+          const strokes = (sketches.views && sketches.views[vkey]) || [];
+          if (strokes.length > 0) {
+            sketchImages[vkey] = renderSketchViewToDataUrl(vkey, strokes, inv.name, "image/jpeg");
+          }
+        }
+      }
+
+      const resp = await fetch(
+        `/api/inventions/${encodeURIComponent(state.activeInventionId)}/export/pdf`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            preset: state.exportPreset,
+            sections: state.exportSections,
+            answers: state.exportAnswers,
+            sketch_images: sketchImages,
+          }),
+        }
+      );
+
+      if (!resp.ok) {
+        let errDetail = `PDF export failed (${resp.status})`;
+        try {
+          const errJson = await resp.json();
+          if (errJson && (errJson.detail || errJson.error)) errDetail = errJson.detail || errJson.error;
+        } catch (_) {}
+        throw new Error(errDetail);
+      }
+
+      const blob = await resp.blob();
+      const disp = resp.headers.get("Content-Disposition") || "";
+      const match = disp.match(/filename="?([^"]+)"?/i);
+      const filename = (match && match[1]) || "invention_handoff_brief.pdf";
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+      state.exportSaveStatus = "Saved";
+      const ind = $("export-save-indicator");
+      if (ind) ind.textContent = "Saved";
+      if (footStatus) footStatus.textContent = `Downloaded ${filename}`;
+    } catch (err) {
+      showError(err.message);
+      if (footStatus) footStatus.textContent = "PDF download failed";
+    } finally {
+      if (downloadBtn) {
+        downloadBtn.disabled = false;
+        downloadBtn.textContent = "⬇ Download PDF";
+      }
+      if (downloadHeadBtn) {
+        downloadHeadBtn.disabled = false;
+        downloadHeadBtn.textContent = "⬇ Download PDF";
+      }
+    }
+  }
+
+  function triggerPrintExport() {
+    if (!state.exportBrief) return;
+    const sheetHtml = buildHandoffSheetHtml(state.exportBrief);
+    const printTarget = $("handoff-print-sheet");
+    if (printTarget) printTarget.innerHTML = sheetHtml;
+    window.print();
+  }
+
   function renderAll() {
     renderSpendAndRail();
     $("screen-list").classList.toggle("hidden", state.screen !== "list");
@@ -5595,7 +6330,9 @@
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        if (state.rdInspectedGap) {
+        if (state.exportModalOpen) {
+          closeExportModal();
+        } else if (state.rdInspectedGap) {
           state.rdInspectedGap = null;
           renderRDDrawer();
         } else if (state.rdDrawerOpen) {
@@ -5603,6 +6340,125 @@
         }
       }
     });
+
+    // Phase 7: Invention Handoff Brief & PDF Export Listeners
+    const openExportBtn = $("open-export-modal-btn");
+    if (openExportBtn) {
+      openExportBtn.addEventListener("click", () => {
+        openExportModal();
+      });
+    }
+
+    const closeExportBtn = $("close-export-modal-btn");
+    if (closeExportBtn) {
+      closeExportBtn.addEventListener("click", () => {
+        closeExportModal();
+      });
+    }
+
+    const cancelExportBtn = $("export-cancel-btn");
+    if (cancelExportBtn) {
+      cancelExportBtn.addEventListener("click", () => {
+        closeExportModal();
+      });
+    }
+
+    const exportBackdrop = $("export-modal-backdrop");
+    if (exportBackdrop) {
+      exportBackdrop.addEventListener("click", (e) => {
+        if (e.target === exportBackdrop) {
+          closeExportModal();
+        }
+      });
+    }
+
+    const exportPreviewBtn = $("export-preview-btn");
+    if (exportPreviewBtn) {
+      exportPreviewBtn.addEventListener("click", async () => {
+        if (state.exportSaveTimer) {
+          await saveExportAnswersNow();
+        }
+        state.exportMode = "preview";
+        renderExportModal();
+      });
+    }
+
+    const exportBackEditBtn = $("export-back-edit-btn");
+    if (exportBackEditBtn) {
+      exportBackEditBtn.addEventListener("click", () => {
+        state.exportMode = "edit";
+        renderExportModal();
+      });
+    }
+
+    const exportPrintBtn = $("export-print-btn");
+    if (exportPrintBtn) {
+      exportPrintBtn.addEventListener("click", () => {
+        triggerPrintExport();
+      });
+    }
+
+    const exportDownloadBtn = $("export-download-btn");
+    if (exportDownloadBtn) {
+      exportDownloadBtn.addEventListener("click", async () => {
+        await downloadPdfExport();
+      });
+    }
+
+    const exportDownloadHeadBtn = $("export-download-head-btn");
+    if (exportDownloadHeadBtn) {
+      exportDownloadHeadBtn.addEventListener("click", async () => {
+        await downloadPdfExport();
+      });
+    }
+
+    const exportPrefillBtn = $("export-prefill-ember-btn");
+    if (exportPrefillBtn) {
+      exportPrefillBtn.addEventListener("click", async () => {
+        await draftExportAnswers([]);
+      });
+    }
+
+    const exportPresetGrid = $("export-preset-grid");
+    if (exportPresetGrid) {
+      exportPresetGrid.addEventListener("click", async (e) => {
+        const card = e.target.closest("[data-export-preset]");
+        if (!card) return;
+        const nextPreset = card.getAttribute("data-export-preset");
+        if (nextPreset) await switchExportPreset(nextPreset);
+      });
+    }
+
+    const exportTogglesGrid = $("export-toggles-grid");
+    if (exportTogglesGrid) {
+      exportTogglesGrid.addEventListener("change", (e) => {
+        const chk = e.target.closest("[data-export-section]");
+        if (!chk) return;
+        const skey = chk.getAttribute("data-export-section");
+        if (!skey) return;
+        state.exportSections[skey] = Boolean(chk.checked);
+        scheduleSaveExportAnswers();
+      });
+    }
+
+    const exportQaList = $("export-qa-list");
+    if (exportQaList) {
+      exportQaList.addEventListener("input", (e) => {
+        const ta = e.target.closest("[data-export-answer]");
+        if (!ta) return;
+        const qkey = ta.getAttribute("data-export-answer");
+        if (!qkey) return;
+        state.exportAnswers[qkey] = ta.value;
+        scheduleSaveExportAnswers();
+      });
+
+      exportQaList.addEventListener("click", async (e) => {
+        const draftBtn = e.target.closest("[data-export-draft]");
+        if (!draftBtn) return;
+        const qkey = draftBtn.getAttribute("data-export-draft");
+        if (qkey) await draftExportAnswers([qkey]);
+      });
+    }
 
     const dismissToastBtnEl = $("rd-dismiss-toast-btn");
     if (dismissToastBtnEl) {
